@@ -1,0 +1,16 @@
+import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';
+const file='app/church-app.tsx';let s=readFileSync(file,'utf8');s=s.replace("import {Commitments, NotificationInbox} from './commitments';","import {Commitments, NotificationInbox} from './commitments';\nimport {DailyBible,FaithWorkspace,MemberWelcome} from './faith-workspace';");
+s=s.replace("isMember = user?.role === 'Integrante'","isChurchMember = user?.role === 'Membro', isMember = ['Integrante','Membro'].includes(user?.role)");
+s=s.replace("['birthdays', 'Aniversariantes', Gift]","['birthdays', 'Aniversariantes', Gift], ['bible','Bíblia diária',BookOpen], ['school','Escola Bíblica',BookOpen], ['baptism','Curso para Batismo',HandHeart]");
+s=s.replace("serve: 'Servir juntos', community:","bible:'Bíblia diária',school:'Escola Bíblica',baptism:'Curso para Batismo', serve: 'Servir juntos', community:");
+s=s.replace("group.items.filter(([id]) => isMember ?", "group.items.filter(([id]) => isChurchMember ? ['dashboard','calendar','events','community','announcements','meetings','birthdays','bible','school','baptism'].includes(id as string) : isMember ?");
+s=s.replace("'birthdays','serve','community'].includes(id", "'birthdays','serve','community','bible','school','baptism'].includes(id");
+s=s.replace("group.group==='ORGANIZAÇÃO'&&<MinistryNavigation", "group.group==='ORGANIZAÇÃO'&&!isChurchMember&&<MinistryNavigation");
+s=s.replace("? 'Meu portal' : label}","? 'Meu portal' : isChurchMember&&id==='events'?'Cultos e eventos':label}");
+s=s.replace("page === 'serve' || page === 'community' ?", "page==='bible'?<DailyBible demo={demo}/>:page==='school'||page==='baptism'?<FaithWorkspace key={page} data={data} kind={page==='school'?'Escola Bíblica':'Curso para Batismo'}/>:page === 'serve' || page === 'community' ?");
+s=s.replace("page === 'dashboard' ? <><Commitments", "page==='dashboard'&&isChurchMember?<MemberWelcome data={data} open={(resource,row)=>setDetail({resource,row})} go={go}/>:page === 'dashboard' ? <><DailyBible demo={demo} compact/><Commitments");
+s=s.replace("['ministries','Ministérios',Church]","[isChurchMember?'calendar':'ministries',isChurchMember?'Agenda':'Ministérios',isChurchMember?CalendarDays:Church]");
+const mark="{r === 'meetings' && (manage||demo)";
+s=s.replace(mark,"{r==='meetings'&&isChurchMember&&<div className=\"detail-section\"><h3>Atas compartilhadas com a comunidade</h3>{list('meeting_minutes').filter(v=>v.meeting_id===x.id).map(v=><article key={v.id} className=\"note\"><p className=\"pre-line\">{v.decisions}</p>{v.deadline&&<small>Prazo: {date(v.deadline)}</small>}</article>)}{!list('meeting_minutes').some(v=>v.meeting_id===x.id)&&<p className=\"muted\">Nenhuma ata publicada para esta reunião.</p>}</div>}"+mark);
+writeFileSync(file,s);
+appendFileSync('app/layout.tsx','');let layout=readFileSync('app/layout.tsx','utf8').replace('import "./experience.css";','import "./experience.css";\nimport "./faith.css";');writeFileSync('app/layout.tsx',layout);

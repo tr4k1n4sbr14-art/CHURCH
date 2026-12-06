@@ -1,0 +1,664 @@
+import {administrativeReminders} from '../../admin-reminders';
+import {ensureAdminDemo} from '../../admin-demo';
+import {adminApi} from '../../admin-api';
+import {adminPermissionKeys} from '../../admin-model';
+import {ensureFaithDemo} from '../../faith-demo';
+import {faithApi} from '../../faith-api';
+import {memberBoot} from '../../member-boot';
+import {ensureExperienceDemo} from '../../experience-demo';
+import {experienceApi} from '../../experience-api';
+import { env } from 'cloudflare:workers';
+import {DEMO_CHURCH,DEMO_EMAIL,DEMO_HASH,ensureDemo} from '../../demo';
+import { specialFields, specialRequired, specialRefs, specialKind, validLink } from '../../specialized-config';
+export const dynamic = 'force-dynamic';
+type Row = Record<string, any>;
+const now = () => new Date().toISOString(), uuid = () => crypto.randomUUID();
+const db = () => env.DB!;
+async function all(sql: string, ...args: any[]): Promise<Row[]> { return (await db().prepare(sql).bind(...args).all()).results as Row[]; }
+async function one(sql: string, ...args: any[]) { return (await all(sql, ...args))[0]; }
+const stmt = (sql: string, ...args: any[]) => db().prepare(sql).bind(...args);
+function fail(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
+const json = (data: any, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' } });
+const safe = (p: Row) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'password_hash'));
+async function hash(v: string) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), b => b.toString(16).padStart(2, '0')).join(''); }
+async function password(v: string, salt = uuid()) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(v), 'PBKDF2', false, ['deriveBits']); const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, k, 256); return salt + ':' + Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join(''); }
+function passwordCheck(v: any) {
+    if (typeof v !== 'string' || v.length < 12 || v.length > 128)
+        fail('A senha deve ter entre 12 e 128 caracteres.');
+}
+async function session(p: Row, request: Request) { const token = uuid() + uuid(); await stmt('INSERT INTO sessions (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, p.id, new Date(Date.now() + 43200000).toISOString(), now()).run(); const res = json({ user: safe(p) }); res.headers.set('Set-Cookie', `church_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`); return res; }
+async function auth(request: Request) {
+    const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1];
+    if (!token)
+        fail('Entre para continuar.', 401);
+    const p = await one('SELECT p.* FROM sessions s JOIN profiles p ON p.id=s.profile_id AND p.church_id=s.church_id WHERE s.id=? AND s.expires_at>? AND p.status=? AND p.deleted_at IS NULL', await hash(token), now(), 'Ativo');
+    if (!p)
+        fail('Sua sessão expirou. Entre novamente.', 401);
+    p.permissions = JSON.parse(p.permissions || '{}');
+    p.demo=p.church_id===DEMO_CHURCH;
+    return p;
+}
+function globalRead(p: Row) { return ['Administrador', 'Pastor'].includes(p.role); }
+function manages(p: Row) { return p.role === 'Administrador' || p.role === 'Líder' || (p.role === 'Vice-líder' && p.permissions.manage) || (p.role === 'Pastor' && p.permissions.manage); }
+function scope(p: Row, m: any) {
+    if (p.role === 'Administrador' || (p.role === 'Pastor' && p.permissions.manage))
+        return;
+    if (!manages(p) || !m || m !== p.ministry_id)
+        fail('Você não tem permissão para alterar este ministério.', 403);
+}
+const fields: Record<string, string[]> = {
+    ministries: ['name', 'description', 'status'], members: ['name', 'email', 'phone', 'photo', 'birth_date', 'joined_at', 'status', 'notes', 'birthday_visible'], profiles: ['name', 'email', 'role', 'member_id', 'ministry_id', 'permissions', 'status'], ministry_roles: ['ministry_id', 'name'], ministry_members: ['ministry_id', 'member_id', 'role_id', 'position'], events: ['ministry_id', 'title', 'type', 'start_at', 'end_at', 'location', 'description'], schedules: ['ministry_id', 'event_id', 'title', 'start_at', 'end_at', 'location', 'description', 'responsible_id', 'status'], schedule_assignments: ['schedule_id', 'member_id', 'role_id', 'status'], attendance: ['schedule_id', 'member_id', 'status'], absence_requests: ['schedule_id', 'member_id', 'reason', 'status'], announcements: ['ministry_id', 'title', 'content', 'priority'], meetings: ['ministry_id', 'title', 'start_at', 'location', 'agenda'], meeting_attendees: ['meeting_id', 'member_id'], meeting_minutes: ['meeting_id', 'decisions', 'responsible_id', 'deadline'], children_classes: ['ministry_id', 'name', 'responsible_id', 'age_range'], children_enrollments: ['class_id', 'name', 'birth_date', 'guardian_id', 'notes'], ministry_resources: ['ministry_id', 'title', 'type', 'content']
+};
+const required: Record<string, string[]> = { ministries: ['name'], members: ['name'], profiles: ['name', 'email', 'role'], ministry_roles: ['ministry_id', 'name'], ministry_members: ['ministry_id', 'member_id'], events: ['title', 'start_at'], schedules: ['ministry_id', 'title', 'start_at'], schedule_assignments: ['schedule_id', 'member_id'], attendance: ['schedule_id', 'member_id', 'status'], absence_requests: ['schedule_id', 'member_id'], announcements: ['title', 'content'], meetings: ['ministry_id', 'title', 'start_at'], meeting_attendees: ['meeting_id', 'member_id'], meeting_minutes: ['meeting_id', 'decisions'], children_classes: ['ministry_id', 'name'], children_enrollments: ['class_id', 'name', 'guardian_id'], ministry_resources: ['ministry_id', 'title', 'type'] };
+const enums: Record<string, Record<string, string[]>> = { members: { status: ['Ativo', 'Inativo', 'Afastado'] }, profiles: { role: ['Administrador', 'Pastor', 'Líder', 'Vice-líder', 'Integrante', 'Membro'], status: ['Ativo', 'Inativo'] }, ministries: { status: ['Ativo', 'Inativo'] }, ministry_members: { position: ['Integrante', 'Líder', 'Vice-líder'] }, events: { type: ['Culto', 'Ensaio', 'Evento', 'Apresentação', 'Reunião', 'Atividade especial'] }, schedules: { status: ['Rascunho', 'Publicada', 'Concluída'] }, schedule_assignments: { status: ['Aguardando confirmação', 'Confirmado', 'Não poderá comparecer', 'Ausente', 'Presente'] }, attendance: { status: ['Presente', 'Ausente', 'Ausência justificada'] }, absence_requests: { status: ['Pendente', 'Aprovada', 'Recusada'] }, announcements: { priority: ['Normal', 'Importante', 'Urgente'] }, ministry_resources: { type: ['Repertório', 'Coreografia', 'Figurino', 'Setor', 'Atividade', 'Outro'] } };
+Object.assign(fields, specialFields);
+Object.assign(required, specialRequired);
+fields.ministries.push('mission', 'objectives', 'responsibilities');
+fields.schedules.push('arrival_at');
+fields.meetings.push('community_visible');
+fields.meeting_minutes.push('community_visible');
+Object.assign(enums, { library_materials: { status: ['Rascunho', 'Publicado'] }, operational_checklists: { phase: ['Preparação', 'Operação', 'Encerramento'] }, children_class_team: { position: ['Professor', 'Auxiliar'] } });
+function audit(p: Row, action: string, entity: string, id: string, changes: any) { return stmt('INSERT INTO audit_logs (id,church_id,actor_id,action,entity,entity_id,changes,created_at) VALUES (?,?,?,?,?,?,?,?)', uuid(), p.church_id, p.id, action, entity, id, JSON.stringify(changes), now()); }
+async function ownRow(p: Row, t: string, id: string) {
+    const r = await one(`SELECT * FROM ${t} WHERE id=? AND church_id=? AND deleted_at IS NULL`, id, p.church_id);
+    if (!r)
+        fail('Registro não encontrado.', 404);
+    return r;
+}
+async function ministryOf(p: Row, t: string, r: Row) {
+    if (t === 'ministries')
+        return r.id;
+    if (r.ministry_id)
+        return r.ministry_id;
+    if (r.schedule_id)
+        return (await ownRow(p, 'schedules', r.schedule_id)).ministry_id;
+    if (r.meeting_id)
+        return (await ownRow(p, 'meetings', r.meeting_id)).ministry_id;
+    if (r.class_id)
+        return (await ownRow(p, 'children_classes', r.class_id)).ministry_id;
+    if (r.enrollment_id) {
+        const e = await ownRow(p, 'children_enrollments', r.enrollment_id);
+        return (await ownRow(p, 'children_classes', e.class_id)).ministry_id;
+    }
+    return null;
+}
+async function memberIn(p: Row, member: string, m: string) {
+    if (!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, member, m))
+        fail('O integrante deve estar vinculado a este ministério.');
+}
+function canChildren(p: Row) { return p.role === 'Administrador' || (manages(p) && p.permissions.children === true); }
+async function accessible(p: Row, t: string, r: Row, write = false) {
+    if (['profiles', 'ministries'].includes(t)) {
+        if (p.role !== 'Administrador')
+            fail('Acesso exclusivo do administrador.', 403);
+        return;
+    }
+    if (t.startsWith('children_') && !canChildren(p))
+        fail('Acesso restrito aos dados infantis.', 403);
+    if (t === 'members') {
+        if (!manages(p))
+            fail('Acesso restrito.', 403);
+        if (!globalRead(p) && !await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, r.id, p.ministry_id))
+            fail('Este integrante pertence a outro ministério.', 403);
+        return;
+    }
+    const m = await ministryOf(p, t, r);
+    scope(p, m);
+}
+async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', filter==='1=1'?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id) VALUES (?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null)); }
+async function readAccess(p: Row, t: string, r: Row) { if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);} if (t.startsWith('children_') && !canChildren(p))
+    fail('Acesso infantil restrito.', 403); const m = await ministryOf(p, t, r); if (!globalRead(p)) {
+    const allowed = p.role === 'Integrante' ? !!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, p.member_id || '', m) : p.ministry_id === m;
+    if (!allowed)
+        fail('Acesso restrito ao ministério.', 403);
+} if (r.schedule_id) {
+    const s = await ownRow(p, 'schedules', r.schedule_id);
+    if (p.role === 'Integrante' && s.status === 'Rascunho')
+        fail('Escala ainda não publicada.', 403);
+} if (t === 'library_materials' && !manages(p) && r.status !== 'Publicado')
+    fail('Material ainda não publicado.', 403); }
+async function boot(p: Row) {
+    const church = await one('SELECT * FROM churches WHERE id=?', p.church_id);
+    if(p.role==='Membro')return memberBoot(p,fields,all,church);
+    const memberships = await all('SELECT * FROM ministry_members WHERE church_id=? AND deleted_at IS NULL', p.church_id);
+    const mine = memberships.filter(r => r.member_id === p.member_id).map(r => r.ministry_id);
+    const allowed = globalRead(p) ? null : p.role === 'Integrante' ? mine : [p.ministry_id].filter(Boolean);
+    const inScope = (m: any) => allowed === null || allowed.includes(m);
+    const data: Row = { user: safe(p), church };
+    for (const t of Object.keys(fields)) {
+        if (t === 'profiles') {
+            data[t] = p.role === 'Administrador' ? (await all('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL', p.church_id)) : [];
+            continue;
+        }
+        if (t === 'ministry_members') {
+            data[t] = memberships.filter(r => inScope(r.ministry_id));
+            continue;
+        }
+        if (t === 'members') {
+            if (p.role === 'Integrante') {
+                data[t] = p.member_id ? [await ownRow(p, 'members', p.member_id)] : [];
+                data[t].forEach((r: Row) => delete r.notes);
+            }
+            else {
+                data[t] = (await all('SELECT * FROM members WHERE church_id=? AND deleted_at IS NULL', p.church_id)).filter(r => allowed === null || memberships.some(mm => mm.member_id === r.id && inScope(mm.ministry_id)));
+                if (p.role !== 'Administrador')
+                    data[t].forEach((r: Row) => delete r.notes);
+            }
+            continue;
+        }
+        if (t.startsWith('children_') && !canChildren(p)) {
+            data[t] = [];
+            continue;
+        }
+        if (['meeting_minutes', 'meetings', 'meeting_attendees', 'ministry_resources'].includes(t) && p.role === 'Integrante') {
+            data[t] = [];
+            continue;
+        }
+        let rows = await all(`SELECT * FROM ${t} WHERE church_id=? AND deleted_at IS NULL`, p.church_id);
+        if (specialFields[t]) {
+            const scoped = [];
+            for (const r of rows) {
+                let m;
+                try {
+                    m = await ministryOf(p, t, r);
+                }
+                catch {
+                    continue;
+                }
+                if (!inScope(m))
+                    continue;
+                if (r.schedule_id && !data.schedules?.some((s: Row) => s.id === r.schedule_id))
+                    continue;
+                if (t === 'library_materials' && !manages(p) && r.status !== 'Publicado')
+                    continue;
+                scoped.push(r);
+            }
+            data[t] = scoped;
+            continue;
+        }
+        if (t === 'ministries')
+            rows = rows.filter(r => inScope(r.id));
+        else if (['schedules', 'events', 'announcements', 'ministry_roles', 'meetings', 'children_classes', 'ministry_resources'].includes(t))
+            rows = rows.filter(r => inScope(r.ministry_id) || (!r.ministry_id && ['events', 'announcements'].includes(t)));
+        else if (['schedule_assignments', 'attendance', 'absence_requests'].includes(t))
+            rows = rows.filter(r => data.schedules?.some((s: Row) => s.id === r.schedule_id) && (p.role !== 'Integrante' || r.member_id === p.member_id));
+        else if (['meeting_attendees', 'meeting_minutes'].includes(t))
+            rows = rows.filter(r => data.meetings?.some((m: Row) => m.id === r.meeting_id));
+        else if (t === 'children_enrollments')
+            rows = rows.filter(r => data.children_classes?.some((m: Row) => m.id === r.class_id));
+        if (t === 'schedules' && p.role === 'Integrante')
+            rows = rows.filter(r => r.status !== 'Rascunho');
+        data[t] = rows;
+    }
+    data.birthdays = church.birthday_privacy ? await all('SELECT id,name,photo,substr(birth_date,6) AS birthday FROM members WHERE church_id=? AND birthday_visible=1 AND status=? AND deleted_at IS NULL' + (allowed === null ? '' : ' AND id IN (SELECT member_id FROM ministry_members WHERE church_id=? AND deleted_at IS NULL AND ministry_id IN (' + (allowed.length ? allowed.map(() => '?').join(',') : 'NULL') + '))'), p.church_id, 'Ativo', ...(allowed === null ? [] : [p.church_id, ...allowed])) : [];
+    data.schedule_summary = (await all("SELECT schedule_id,COUNT(*) AS total,SUM(CASE WHEN status IN ('Confirmado','Presente') THEN 1 ELSE 0 END) AS confirmed,SUM(CASE WHEN status='Aguardando confirmação' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN status='Não poderá comparecer' THEN 1 ELSE 0 END) AS unavailable FROM schedule_assignments WHERE church_id=? AND deleted_at IS NULL GROUP BY schedule_id", p.church_id)).filter(r => data.schedules.some((s: Row) => s.id === r.schedule_id));
+    const reminders = [];
+    for (const e of data.events || []) {
+        const delta = Date.parse(e.start_at) - Date.now();
+        if (delta > 0 && delta <= 86400000)
+            reminders.push(stmt('INSERT OR IGNORE INTO notifications (id,church_id,profile_id,title,content,event_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)', 'reminder:' + p.id + ':' + e.id, p.church_id, p.id, 'Evento próximo', e.title,e.id, now(), now()));
+    }
+    for (const s of data.schedules || []) {
+        const own = data.schedule_assignments.find((a: Row)=>a.schedule_id===s.id&&a.member_id===p.member_id);
+        if(s.status==='Publicada'&&own&&Date.parse(s.start_at)>Date.now()) reminders.push(stmt('INSERT OR IGNORE INTO notifications (id,church_id,profile_id,title,content,schedule_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)','invitation:'+p.id+':'+s.id,p.church_id,p.id,'Seu próximo compromisso',s.title,s.id,now(),now()));
+    }
+    if (reminders.length)
+        await db().batch(reminders);
+    data.notifications = await all('SELECT * FROM notifications WHERE church_id=? AND profile_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100', p.church_id, p.id);
+    data.audit_logs = p.role === 'Administrador' ? await all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [];
+    return data;
+}
+async function handle(request: Request) {
+    try {
+        const path = new URL(request.url).pathname.replace(/^\/api\//, '').split('/'), action = path.join('/');
+        const uploadRequest = (path[0] === 'library_materials' && path[2] === 'file') || (path[0]==='administrative'&&path[1]==='documents'&&request.method==='POST');
+        const bodyLimit = uploadRequest ? 12000000 : 2000000;
+        if (request.method !== 'GET') {
+            const origin = request.headers.get('origin');
+            if (origin && origin !== new URL(request.url).origin)
+                fail('Origem inválida.', 403);
+            if (!request.headers.get('content-type')?.includes('application/json'))
+                fail('Use JSON.', 415);
+            const len = Number(request.headers.get('content-length') || 0);
+            if (len > bodyLimit)
+                fail('Arquivo ou formulário muito grande.', 413);
+        }
+        let body: Row = {};
+        if (!['GET', 'HEAD'].includes(request.method)) {
+            const raw = await request.text();
+            if (raw.length > bodyLimit)
+                fail('Formulário muito grande.', 413);
+            try {
+                body = JSON.parse(raw);
+            }
+            catch {
+                fail('JSON inválido.');
+            }
+        }
+        if (action === 'auth/status')
+            return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:true });
+        if (action === 'auth/setup' && request.method === 'POST') {
+            if (await one("SELECT id FROM churches WHERE id='church' LIMIT 1"))
+                fail('A igreja já foi configurada.', 409);
+            const hostId = request.headers.get('oai-authenticated-user-id');
+            if (!hostId)
+                fail('Entre pela proteção da hospedagem antes de configurar a igreja.', 403);
+            passwordCheck(body.password);
+            if (!body.church_name?.trim() || !body.name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email || ''))
+                fail('Preencha igreja, nome e e-mail válido.');
+            const cid = 'church', pid = uuid(), at = now();
+            const p = { id: pid, church_id: cid, name: body.name.trim(), email: body.email.trim().toLowerCase(), role: 'Administrador', permissions: '{}', status: 'Ativo', password_hash: await password(body.password), created_at: at, updated_at: at };
+            const batch = [stmt('INSERT INTO churches (id,name,created_at,updated_at) VALUES (?,?,?,?)', cid, body.church_name.trim(), at, at), stmt('INSERT INTO profiles (id,church_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', pid, cid, p.name, p.email, p.role, '{}', 'Ativo', p.password_hash, at, at)];
+            const seed: Record<string, string[]> = { 'Louvor': ['Vocal', 'Vocal de apoio', 'Tecladista', 'Guitarrista', 'Baixista', 'Baterista', 'Violonista'], 'Mídia': ['Operador de som', 'Operador de transmissão', 'Projeção', 'Fotografia', 'Filmagem', 'Operador de câmera', 'Designer'], 'Dança': ['Dançarino', 'Coreógrafo', 'Responsável'], 'Infantil': ['Professor', 'Auxiliar', 'Responsável de turma'], 'Diaconato': ['Diácono', 'Recepção', 'Organização', 'Acolhimento', 'Apoio aos cultos', 'Responsável de setor'] };
+            for (const [name, roles] of Object.entries(seed)) {
+                const mid = uuid();
+                batch.push(stmt('INSERT INTO ministries (id,church_id,name,status,created_at,updated_at) VALUES (?,?,?,?,?,?)', mid, cid, name, 'Ativo', at, at));
+                for (const role of roles)
+                    batch.push(stmt('INSERT INTO ministry_roles (id,church_id,ministry_id,name,created_at,updated_at) VALUES (?,?,?,?,?,?)', uuid(), cid, mid, role, at, at));
+            }
+            await db().batch(batch);
+            return session(p, request);
+        }
+        if (action === 'auth/login' && request.method === 'POST') {
+            const email = String(body.email || '').trim().toLowerCase();
+            const key = await hash('login:' + email + ':' + (request.headers.get('cf-connecting-ip') || 'local'));
+            const attempt = await one('SELECT * FROM auth_attempts WHERE id=?', key);
+            if (attempt && attempt.until > Date.now() && attempt.attempts >= 8)
+                fail('Muitas tentativas. Aguarde 15 minutos.', 429);
+            await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END', key, Date.now() + 900000, Date.now(), Date.now(), Date.now() + 900000).run();
+            if(email===DEMO_EMAIL){if(await password(String(body.password||'').slice(0,128),DEMO_HASH.split(':')[0])!==DEMO_HASH)fail('E-mail ou senha inválidos.',401);await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());}
+            const p = await one('SELECT * FROM profiles WHERE email=? AND status=? AND deleted_at IS NULL', email, 'Ativo');
+            const expected = p?.password_hash || ('dummy:0');
+            const actual = await password(String(body.password || '').slice(0, 128), expected.split(':')[0]);
+            if (!p || actual !== expected)
+                fail('E-mail ou senha inválidos.', 401);
+            await stmt('DELETE FROM auth_attempts WHERE id=?', key).run();
+            return session(p, request);
+        }
+        if(action==='auth/demo'&&request.method==='POST'){
+            const key=await hash('demo:'+(request.headers.get('cf-connecting-ip')||'local'));const attempt=await one('SELECT * FROM auth_attempts WHERE id=?',key);if(attempt&&attempt.until>Date.now()&&attempt.attempts>=30)fail('Muitos acessos de demonstração. Aguarde 15 minutos.',429);
+            await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END',key,Date.now()+900000,Date.now(),Date.now(),Date.now()+900000).run();
+            await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());const visitor=await one('SELECT * FROM profiles WHERE id=? AND church_id=? AND status=? AND deleted_at IS NULL','demo-visitor',DEMO_CHURCH,'Ativo');if(!visitor)fail('A demonstração está indisponível.',503);return session(visitor,request);
+        }
+        if (action === 'auth/reset' && request.method === 'POST') {
+            passwordCheck(body.password);
+            const reset = await one('SELECT * FROM password_resets WHERE id=? AND used_at IS NULL AND expires_at>?', await hash(String(body.token || '')), now());
+            if (!reset)
+                fail('Código inválido ou expirado. Solicite outro ao administrador.');
+            await db().batch([stmt('UPDATE password_resets SET used_at=? WHERE id=?', now(), reset.id), stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=?', await password(body.password), now(), reset.profile_id), stmt('DELETE FROM sessions WHERE profile_id=?', reset.profile_id)]);
+            return json({ ok: true });
+        }
+        const p = await auth(request);
+        if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
+        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:env.BUCKET,mtls:(env as any).FISCAL_MTLS});
+        if(administrative)return administrative;
+        const faith = await faithApi({path,request,body,p,all,one,stmt,db,fail,json,audit,manages});
+        if(faith)return faith;
+        const experience = await experienceApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,audit});
+        if (experience) return experience;
+        if (action === 'boot' && request.method === 'GET'){await administrativeReminders(p,all,stmt,db);return json(await boot(p));}
+        if (action === 'auth/logout' && request.method === 'POST') {
+            const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1] || '';
+            await stmt('DELETE FROM sessions WHERE id=?', await hash(token)).run();
+            const r = json({ ok: true });
+            r.headers.set('Set-Cookie', 'church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+            return r;
+        }
+        if (action === 'auth/password' && request.method === 'POST') {
+            passwordCheck(body.password);
+            if (await password(String(body.current || ''), p.password_hash.split(':')[0]) !== p.password_hash)
+                fail('Senha atual incorreta.');
+            await db().batch([stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=?', await password(body.password), now(), p.id), stmt('DELETE FROM sessions WHERE profile_id=?', p.id), audit(p, 'Senha alterada', 'profiles', p.id, {})]);
+            return session(p, request);
+        }
+        if (action === 'auth/recovery' && request.method === 'POST') {
+            if (p.role !== 'Administrador')
+                fail('Acesso restrito.', 403);
+            const target = await ownRow(p, 'profiles', body.profile_id);
+            const token = uuid() + uuid();
+            await db().batch([stmt('INSERT INTO password_resets (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, target.id, new Date(Date.now() + 1800000).toISOString(), now()), audit(p, 'Código de recuperação gerado', 'profiles', target.id, {})]);
+            return json({ token, expires: '30 minutos' });
+        }
+        if (action === 'notifications/read' && request.method === 'POST') {
+            await stmt('UPDATE notifications SET read_at=?,updated_at=? WHERE church_id=? AND profile_id=?', now(), now(), p.church_id, p.id).run();
+            return json({ ok: true });
+        }
+        if (action === 'settings' && request.method === 'PATCH') {
+            if (p.role !== 'Administrador')
+                fail('Acesso restrito.', 403);
+            if (!body.name?.trim())
+                fail('Informe o nome da igreja.');
+            await db().batch([stmt('UPDATE churches SET name=?,birthday_privacy=?,updated_at=? WHERE id=?', String(body.name).slice(0, 150), body.birthday_privacy ? 1 : 0, now(), p.church_id), audit(p, 'Configurações atualizadas', 'churches', p.church_id, { name: body.name, birthday_privacy: !!body.birthday_privacy })]);
+            return json({ ok: true });
+        }
+        if (path[0] === 'files' && request.method === 'GET') {
+            const material = await ownRow(p, 'library_materials', path[1]);
+            await readAccess(p, 'library_materials', material);
+            if (!env.BUCKET || !material.file_key)
+                fail('Arquivo não encontrado.', 404);
+            const object = await env.BUCKET.get(material.file_key);
+            if (!object)
+                fail('Arquivo não encontrado.', 404);
+            return new Response(object.body, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(material.file_name), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+        }
+        if (uploadRequest && request.method === 'POST') {
+            const material = await ownRow(p, 'library_materials', path[1]);
+            await accessible(p, 'library_materials', material, true);
+            if (!env.BUCKET)
+                fail('Armazenamento de arquivos indisponível.', 503);
+            if (typeof body.base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.base64) || !body.base64.length)
+                fail('Arquivo inválido.');
+            const fileName = String(body.name || 'arquivo').replace(/[\r\n/\\]/g, '_').slice(0, 180);
+            if (!/\.(pdf|png|jpe?g|webp|txt|docx?|xlsx?|pptx?|mp3|m4a|mp4|mov|csv)$/i.test(fileName))
+                fail('Formato não permitido. Use documento, imagem, áudio ou vídeo.');
+            const bytes = Uint8Array.from(atob(body.base64), c => c.charCodeAt(0));
+            if (bytes.length > 8388608)
+                fail('O limite por arquivo é de 8 MB.', 413);
+            const key = p.church_id + '/' + material.id + '/' + uuid();
+            await env.BUCKET.put(key, bytes);
+            try {
+                await db().batch([stmt('UPDATE library_materials SET file_key=?,file_name=?,file_type=?,file_size=?,updated_at=? WHERE id=? AND church_id=?', key, fileName, String(body.type || 'application/octet-stream').slice(0, 120), bytes.length, now(), material.id, p.church_id), audit(p, 'Arquivo anexado', 'library_materials', material.id, { name: fileName, size: bytes.length })]);
+            }
+            catch (error) {
+                await env.BUCKET.delete(key);
+                throw error;
+            }
+            if (material.file_key)
+                await env.BUCKET.delete(material.file_key);
+            return json({ ok: true });
+        }
+        if (path[0] === 'schedules' && path[2] === 'reorder' && request.method === 'POST') {
+            const s = await ownRow(p, 'schedules', path[1]);
+            scope(p, s.ministry_id);
+            const rows = await all('SELECT id FROM schedule_songs WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL', p.church_id, s.id);
+            if (!Array.isArray(body.ids) || body.ids.length !== rows.length || new Set(body.ids).size !== rows.length || body.ids.some((id: any) => !rows.some(r => r.id === id)))
+                fail('O repertório foi alterado. Atualize a página e tente novamente.');
+            await db().batch([...body.ids.map((id: string, i: number) => stmt('UPDATE schedule_songs SET sort_order=?,updated_at=? WHERE id=? AND church_id=?', i + 1, now(), id, p.church_id)), audit(p, 'Repertório reorganizado', 'schedules', s.id, { ids: body.ids })]);
+            return json({ ok: true });
+        }
+        if (path[0] === 'children_visits' && path[2] === 'checkout' && request.method === 'POST') {
+            const v = await ownRow(p, 'children_visits', path[1]);
+            await accessible(p, 'children_visits', v, true);
+            if (v.checked_out_at)
+                fail('A retirada já foi registrada.', 409);
+            const g = await ownRow(p, 'children_guardians', body.pickup_guardian_id);
+            if (g.enrollment_id !== v.enrollment_id || g.authorized !== 1)
+                fail('A retirada exige um responsável autorizado para esta criança.', 403);
+            const at = now();
+            const result = await stmt('UPDATE children_visits SET checked_out_at=?,checked_out_by=?,pickup_guardian_id=?,updated_at=? WHERE id=? AND church_id=? AND checked_out_at IS NULL', at, p.id, g.id, at, v.id, p.church_id).run();
+            if (!result.meta.changes)
+                fail('A retirada já foi registrada.', 409);
+            await audit(p, 'Retirada registrada', 'children_visits', v.id, { pickup_guardian_id: g.id, checked_out_at: at }).run();
+            return json({ ok: true });
+        }
+        const t = path[0], id = path[1];
+        if (path.length > 2)
+            fail('Rota não encontrada.', 404);
+        if (!fields[t] || !['POST', 'PATCH', 'DELETE'].includes(request.method))
+            fail('Rota não encontrada.', 404);
+        if (request.method === 'POST' && id)
+            fail('Rota inválida.', 404);
+        if (request.method !== 'POST' && !id)
+            fail('Informe o registro.');
+        const old = id ? await ownRow(p, t, id) : null;
+        const vals: Row = {};
+        for (const k of fields[t])
+            if (Object.hasOwn(body, k)) {
+                let v = body[k];
+                if (v === undefined)
+                    v = null;
+                if (typeof v === 'string') {
+                    v = v.trim();
+                    if (v.length > 1500000)
+                        fail('Campo muito longo.');
+                    if (!v && k.endsWith('_id'))
+                        v = null;
+                }
+                vals[k] = v;
+            }
+        if (t === 'profiles' && vals.permissions !== undefined) {
+            const perms = typeof vals.permissions === 'string' ? JSON.parse(vals.permissions) : vals.permissions;
+            vals.permissions = JSON.stringify({ manage: perms?.manage === true, children: perms?.children === true,...Object.fromEntries(adminPermissionKeys.map(k=>[k,perms?.[k]===true])) });
+        }
+        const merged = { ...old, ...vals };
+        if (request.method !== 'DELETE') {
+            for (const key of required[t] || [])
+                if (!merged[key])
+                    fail('Preencha todos os campos obrigatórios.');
+            for (const [k, values] of Object.entries(enums[t] || {}))
+                if (merged[k] && !values.includes(merged[k]))
+                    fail('Valor inválido para ' + k);
+            if (merged.email) {
+                merged.email = String(merged.email).toLowerCase();
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(merged.email))
+                    fail('E-mail inválido.');
+                if (vals.email)
+                    vals.email = merged.email;
+            }
+            if (vals.email === '')
+                vals.email = null;
+            for (const k of ['start_at', 'end_at', 'birth_date', 'joined_at', 'deadline', 'arrival_at', 'rehearsal_at'])
+                if (merged[k] && !Number.isFinite(Date.parse(merged[k])))
+                    fail('Data inválida.');
+            if (merged.end_at && merged.end_at <= merged.start_at)
+                fail('O término deve ser posterior ao início.');
+            if (merged.birth_date && merged.birth_date > now().slice(0, 10))
+                fail('A data de nascimento não pode ser futura.');
+            if (vals.photo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(vals.photo))
+                fail('Use uma imagem PNG, JPEG ou WebP.');
+            for (const [k, v] of Object.entries(merged))
+                if ((k === 'url' || k.endsWith('_url')) && v && !validLink(v))
+                    fail('Use links HTTP ou HTTPS válidos.');
+            const refs: Record<string, string> = { ministry_id: 'ministries', member_id: 'members', role_id: 'ministry_roles', event_id: 'events', schedule_id: 'schedules', responsible_id: 'members', meeting_id: 'meetings', class_id: 'children_classes', guardian_id: 'members', ...specialRefs };
+            for (const [k, rt] of Object.entries(refs))
+                if (merged[k])
+                    await ownRow(p, rt, merged[k]);
+        }
+        for (const [k, v] of Object.entries(vals)) {
+            if (['birthday_visible', 'done', 'authorized','community_visible'].includes(k)) {
+                if (![0, 1, true, false].includes(v))
+                    fail('Preferência de privacidade inválida.');
+                vals[k] = v ? 1 : 0;
+            }
+            else if (k === 'sort_order') {
+                if (!Number.isInteger(Number(v)) || Number(v) < 1 || Number(v) > 1000)
+                    fail('A ordem deve estar entre 1 e 1000.');
+                vals[k] = Number(v);
+            }
+            else if (v !== null && typeof v !== 'string')
+                fail('Formato inválido para ' + k);
+            if (typeof v === 'string' && k !== 'photo' && v.length > 20000)
+                fail('Texto muito longo.');
+        }
+        const mid = await ministryOf(p, t, merged);
+        const ownChecklist = t === 'operational_checklists' && old && request.method === 'PATCH' && old.responsible_id === p.member_id && Object.keys(vals).length === 1 && Object.hasOwn(vals, 'done') && (await ownRow(p, 'schedules', old.schedule_id)).status === 'Publicada';
+        // Individual actions deliberately bypass management only for the authenticated member.
+        const ownAssignment = t === 'schedule_assignments' && old && old.member_id === p.member_id && request.method === 'PATCH' && Object.keys(vals).every(k => k === 'status') && ['Confirmado', 'Não poderá comparecer'].includes(vals.status);
+        const ownAbsence = t === 'absence_requests' && request.method === 'POST' && merged.member_id === p.member_id;
+        if (old && !ownAssignment && !ownChecklist)
+            await accessible(p, t, old, true);
+        if (ownChecklist) {
+            await readAccess(p, t, old);
+        }
+        else if (ownAssignment) {
+            const s = await ownRow(p, 'schedules', old.schedule_id);
+            if (s.status !== 'Publicada' || s.start_at < now().slice(0, 16))
+                fail('Esta escala não está aberta para confirmação.');
+        }
+        else if (ownAbsence) {
+            const a = await one('SELECT a.id FROM schedule_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE a.church_id=? AND a.member_id=? AND a.schedule_id=? AND a.deleted_at IS NULL AND s.status=?', p.church_id, p.member_id, merged.schedule_id, 'Publicada');
+            if (!a)
+                fail('Você não está nesta escala.', 403);
+            vals.status = 'Pendente';
+        }
+        else if (t === 'members' && !old) {
+            if (!manages(p))
+                fail('Acesso restrito.', 403);
+            if (!globalRead(p))
+                scope(p, body.ministry_id);
+        }
+        else
+            await accessible(p, t, { ...merged, id: id || '' }, true);
+        if (specialKind[t] && !specialKind[t].includes((await ownRow(p, 'ministries', mid)).name))
+            fail('Este recurso não pertence ao ministério selecionado.');
+        if (specialFields[t]) {
+            if (merged.song_id && (await ownRow(p, 'music_songs', merged.song_id)).ministry_id !== mid)
+                fail('A música pertence a outro ministério.');
+            if (merged.choreography_id && (await ownRow(p, 'choreographies', merged.choreography_id)).ministry_id !== mid)
+                fail('A coreografia pertence a outro ministério.');
+            if (merged.sector_id && (await ownRow(p, 'service_sectors', merged.sector_id)).ministry_id !== mid)
+                fail('O setor pertence a outro ministério.');
+            if (merged.schedule_id && (await ownRow(p, 'schedules', merged.schedule_id)).ministry_id !== mid)
+                fail('A escala pertence a outro ministério.');
+            if (merged.class_id && (await ownRow(p, 'children_classes', merged.class_id)).ministry_id !== mid)
+                fail('A turma pertence a outro ministério.');
+            if (merged.enrollment_id) {
+                const e = await ownRow(p, 'children_enrollments', merged.enrollment_id);
+                if ((await ownRow(p, 'children_classes', e.class_id)).ministry_id !== mid)
+                    fail('A criança pertence a outra turma ministerial.');
+            }
+            for (const k of ['vocal_id', 'teacher_id'])
+                if (merged[k])
+                    await memberIn(p, merged[k], mid);
+            if (['service_assignments', 'children_class_team'].includes(t))
+                await memberIn(p, merged.member_id, mid);
+            if (t === 'service_assignments' && !await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND member_id=? AND deleted_at IS NULL', p.church_id, merged.schedule_id, merged.member_id))
+                fail('Adicione o integrante à equipe da escala antes de definir seu setor.');
+            if (t === 'operational_checklists' && Object.hasOwn(vals, 'done')) {
+                vals.done_at = vals.done ? now() : null;
+                vals.completed_by = vals.done ? p.id : null;
+            }
+            if (t === 'children_visits') {
+                if (request.method === 'PATCH')
+                    fail('Use o registro de retirada para encerrar a permanência.');
+                if (request.method === 'DELETE' && old && !old.checked_out_at)
+                    fail('Registre a retirada antes de desativar esta entrada.');
+                if (request.method === 'POST') {
+                    if (vals.pickup_guardian_id)
+                        fail('O responsável pela retirada é informado somente na saída.');
+                    vals.checked_in_at = now();
+                    vals.checked_in_by = p.id;
+                }
+            }
+        }
+        if (t === 'members' && p.role !== 'Administrador') {
+            delete vals.notes;
+            if (old && !globalRead(p)) {
+                if (request.method === 'DELETE')
+                    fail('Somente o administrador pode desativar o cadastro pessoal. Remova o vínculo com seu ministério.', 403);
+                for (const k of Object.keys(vals))
+                    if (!['status'].includes(k))
+                        fail('Somente o administrador pode alterar dados pessoais compartilhados. O líder pode alterar o status e os vínculos ministeriais.', 403);
+                if (vals.status && (await all('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND deleted_at IS NULL', p.church_id, old.id)).length > 1)
+                    fail('Este integrante participa de mais de um ministério. Solicite a alteração de status ao administrador.', 403);
+            }
+        }
+        if (t === 'members' && request.method === 'POST') {
+            const dup = await one('SELECT id FROM members WHERE church_id=? AND lower(name)=lower(?) AND deleted_at IS NULL', p.church_id, merged.name);
+            if (dup)
+                fail('Já existe um integrante com este nome. Confira o cadastro para evitar duplicidade.', 409);
+        }
+        if (t === 'profiles') {
+            if (!old) {
+                passwordCheck(body.password);
+                vals.password_hash = await password(body.password);
+            }
+            if (['Líder', 'Vice-líder'].includes(merged.role) && !merged.ministry_id)
+                fail('Selecione o ministério do líder.');
+            if (['Integrante','Membro'].includes(merged.role) && !merged.member_id)
+                fail('Associe o usuário a um integrante.');
+            if (old?.id === p.id && (request.method === 'DELETE' || vals.status === 'Inativo' || (vals.role && vals.role !== 'Administrador')))
+                fail('Você não pode remover seu próprio acesso de administrador.');
+        }
+        if (t === 'ministry_members' && !globalRead(p))
+            await memberIn(p, merged.member_id, mid);
+        if (['ministry_members', 'schedule_assignments'].includes(t) && merged.role_id) {
+            const role = await ownRow(p, 'ministry_roles', merged.role_id);
+            if (role.ministry_id !== mid)
+                fail('A função pertence a outro ministério.');
+        }
+        if (merged.responsible_id && mid)
+            await memberIn(p, merged.responsible_id, mid);
+        if (t === 'schedules' && merged.event_id) {
+            const event = await ownRow(p, 'events', merged.event_id);
+            if (event.ministry_id && event.ministry_id !== mid)
+                fail('O evento pertence a outro ministério.');
+        }
+        if (['schedule_assignments', 'attendance', 'meeting_attendees'].includes(t))
+            await memberIn(p, merged.member_id, mid);
+        if (t === 'attendance' && !await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND member_id=? AND deleted_at IS NULL', p.church_id, merged.schedule_id, merged.member_id))
+            fail('Selecione um integrante escalado.');
+        if (t === 'children_classes' && (await ownRow(p, 'ministries', merged.ministry_id)).name !== 'Infantil')
+            fail('As turmas devem pertencer ao ministério Infantil.');
+        if (t === 'absence_requests' && !ownAbsence && request.method === 'POST')
+            fail('A solicitação deve ser feita pelo próprio integrante.', 403);
+        if (t === 'schedule_assignments' && request.method === 'POST')
+            vals.status = 'Aguardando confirmação';
+        if (t === 'schedules' && vals.status === 'Publicada' && (!old || old.status === 'Rascunho') && !await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL', p.church_id, id || ''))
+            fail('Salve como rascunho e adicione a equipe antes de publicar.');
+        const rid = id || uuid(), at = now(), ops: any[] = [];
+        if (request.method === 'DELETE') {
+            ops.push(stmt(`UPDATE ${t} SET deleted_at=?,updated_at=? WHERE id=? AND church_id=?`, at, at, rid, p.church_id));
+        }
+        else if (old) {
+            const keys = Object.keys(vals);
+            if (!keys.length)
+                fail('Nenhuma alteração informada.');
+            ops.push(stmt(`UPDATE ${t} SET ${keys.map(k => k + '=?').join(',')},updated_at=? WHERE id=? AND church_id=?`, ...keys.map(k => vals[k]), at, rid, p.church_id));
+        }
+        else {
+            if (t === 'announcements')
+                vals.author_id = p.id;
+            const record = { id: rid, church_id: p.church_id, ...vals, created_at: at, updated_at: at };
+            ops.push(stmt(`INSERT INTO ${t} (${Object.keys(record).join(',')}) VALUES (${Object.keys(record).map(() => '?').join(',')})`, ...Object.values(record)));
+            if (t === 'members' && body.ministry_id) {
+                scope(p, body.ministry_id);
+                await ownRow(p, 'ministries', body.ministry_id);
+                if (body.role_id) {
+                    const role = await ownRow(p, 'ministry_roles', body.role_id);
+                    if (role.ministry_id !== body.ministry_id)
+                        fail('Função inválida.');
+                }
+                ops.push(stmt('INSERT INTO ministry_members (id,church_id,ministry_id,member_id,role_id,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)', uuid(), p.church_id, body.ministry_id, rid, body.role_id || null, 'Integrante', at, at));
+            }
+        }
+        if (t === 'absence_requests' && vals.status === 'Aprovada' && request.method === 'PATCH')
+            ops.push(stmt('UPDATE schedule_assignments SET status=?,updated_at=? WHERE church_id=? AND schedule_id=? AND member_id=? AND deleted_at IS NULL', 'Não poderá comparecer', at, p.church_id, merged.schedule_id, merged.member_id));
+        if (t === 'attendance' && request.method !== 'DELETE')
+            ops.push(stmt('UPDATE schedule_assignments SET status=?,updated_at=? WHERE church_id=? AND schedule_id=? AND member_id=? AND deleted_at IS NULL', merged.status === 'Presente' ? 'Presente' : 'Ausente', at, p.church_id, merged.schedule_id, merged.member_id));
+        if (t === 'profiles' && old && old.id !== p.id)
+            ops.push(stmt('DELETE FROM sessions WHERE profile_id=?', old.id));
+        ops.push(audit(p, request.method === 'DELETE' ? 'Desativado' : old ? 'Atualizado' : 'Criado', t, rid, { before: old ? Object.fromEntries(Object.keys(vals).filter(k => k !== 'password_hash').map(k => [k, old[k]])) : null, after: Object.fromEntries(Object.entries(vals).filter(([k]) => !['password_hash', 'photo'].includes(k))) }));
+        if (request.method !== 'DELETE') {
+            if (t === 'schedules' && merged.status === 'Publicada')
+                ops.push(...await notify(p, old ? 'Escala atualizada' : 'Nova escala publicada', merged.title, 'member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)', [rid],{schedule_id:rid}));
+            if (t === 'schedule_assignments' && (ownAssignment || (await ownRow(p, 'schedules', merged.schedule_id)).status === 'Publicada'))
+                ops.push(...await notify(p, ownAssignment ? 'Resposta de escala' : 'Você foi escalado', ownAssignment ? `${p.name}: ${vals.status}` : 'Consulte suas próximas escalas.', ownAssignment ? 'role=? OR ministry_id=?' : 'member_id=?', ownAssignment ? ['Administrador', mid] : [merged.member_id],{schedule_id:merged.schedule_id}));
+            if (t === 'events')
+                ops.push(...await notify(p, old ? 'Evento atualizado' : 'Novo evento', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : []));
+            if (t === 'announcements')
+                ops.push(...await notify(p, 'Novo comunicado', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : []));
+            if (t === 'absence_requests')
+                ops.push(...await notify(p, old ? 'Solicitação de ausência analisada' : 'Nova solicitação de ausência', vals.status || 'Pendente', old ? 'member_id=?' : 'role=? OR ministry_id=?', old ? [merged.member_id] : ['Administrador', mid]));
+        }
+        await db().batch(ops);
+        return json({ ok: true, id: rid });
+    }
+    catch (error: any) {
+        if (error.status)
+            return json({ error: error.message }, error.status);
+        if(/ADMIN_STALE_CLOSING/.test(error.message))return json({error:'As movimentações mudaram durante o fechamento. Atualize os dados e tente novamente.'},409);
+        if(/ADMIN_CLOSED_PERIOD/.test(error.message))return json({error:'Este mês está fechado.'},409);
+        if(/ADMIN_OVERPAYMENT/.test(error.message))return json({error:'O valor excede o saldo da conta a pagar.'},409);
+        if(/ADMIN_ALREADY_COMPLETED/.test(error.message))return json({error:'Esta operação já foi concluída.'},409);
+        if (/VOLUNTEER_CONFLICT/.test(error.message)) return json({error:'Conflito de horário: este integrante está indisponível ou já está escalado no período.'},409);
+        if (/UNIQUE constraint/.test(error.message))
+            return json({ error: 'Este registro já existe. Edite o cadastro existente.' }, 409);
+        if (/FOREIGN KEY/.test(error.message))
+            return json({ error: 'O registro possui vínculos inválidos.' }, 400);
+        console.error('CHURCH API', error.message);
+        return json({ error: 'Não foi possível concluir. Tente novamente ou contate o administrador.' }, 500);
+    }
+}
+export const GET = handle, POST = handle, PATCH = handle, DELETE = handle;

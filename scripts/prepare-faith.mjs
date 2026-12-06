@@ -1,0 +1,23 @@
+import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';
+appendFileSync('db/schema.ts',`
+export const faithCourses = sqliteTable('faith_courses', {id:id(),church_id:church(),title:text('title').notNull(),kind:text('kind').notNull(),description:text('description').notNull(),instructor:text('instructor').notNull(),start_at:text('start_at').notNull(),location:text('location').notNull(),status:text('status').notNull().default('Rascunho'),...times()},t=>[index('faith_courses_church').on(t.church_id)]);
+export const faithLessons = sqliteTable('faith_lessons', {id:id(),church_id:church(),course_id:text('course_id').notNull().references(()=>faithCourses.id),title:text('title').notNull(),content:text('content').notNull(),bible_reference:text('bible_reference').notNull(),resource_url:text('resource_url').notNull(),sort_order:integer('sort_order').notNull(),status:text('status').notNull().default('Rascunho'),...times()},t=>[index('faith_lessons_church').on(t.church_id)]);
+export const faithEnrollments = sqliteTable('faith_enrollments', {id:id(),church_id:church(),course_id:text('course_id').notNull().references(()=>faithCourses.id),profile_id:text('profile_id').notNull().references(()=>profiles.id),status:text('status').notNull().default('Inscrito'),...times()},t=>[uniqueIndex('faith_enrollment_unique').on(t.church_id,t.course_id,t.profile_id).where(sql.raw('deleted_at IS NULL'))]);
+export const faithProgress = sqliteTable('faith_progress', {id:id(),church_id:church(),lesson_id:text('lesson_id').notNull().references(()=>faithLessons.id),profile_id:text('profile_id').notNull().references(()=>profiles.id),done:integer('done').notNull().default(0),...times()},t=>[uniqueIndex('faith_progress_unique').on(t.church_id,t.lesson_id,t.profile_id).where(sql.raw('deleted_at IS NULL'))]);
+export const faithReadings = sqliteTable('faith_readings', {id:id(),church_id:church(),profile_id:text('profile_id').notNull().references(()=>profiles.id),reading_date:text('reading_date').notNull(),...times()},t=>[uniqueIndex('faith_reading_unique').on(t.church_id,t.profile_id,t.reading_date).where(sql.raw('deleted_at IS NULL'))]);
+`);
+let schema=readFileSync('db/schema.ts','utf8').replace("sqliteTable('meetings', {","sqliteTable('meetings', {community_visible:integer('community_visible').notNull().default(0),").replace("sqliteTable('meeting_minutes', {","sqliteTable('meeting_minutes', {community_visible:integer('community_visible').notNull().default(0),");writeFileSync('db/schema.ts',schema);
+const file='app/api/[...path]/route.ts';let s=readFileSync(file,'utf8');s="import {faithApi} from '../../faith-api';\nimport {memberBoot} from '../../member-boot';\n"+s;
+s=s.replace("'Vice-líder', 'Integrante'], status:","'Vice-líder', 'Integrante', 'Membro'], status:");
+s=s.replace("fields.schedules.push('arrival_at');","fields.schedules.push('arrival_at');\nfields.meetings.push('community_visible');\nfields.meeting_minutes.push('community_visible');");
+s=s.replace("async function readAccess(p: Row, t: string, r: Row) {", "async function readAccess(p: Row, t: string, r: Row) { if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);}");
+s=s.replace("    const memberships = await all('SELECT * FROM ministry_members", "    if(p.role==='Membro')return memberBoot(p,fields,all,church);\n    const memberships = await all('SELECT * FROM ministry_members");
+s=s.replace('        const experience = await experienceApi(',"        const faith = await faithApi({path,request,body,p,all,one,stmt,db,fail,json,audit,manages});\n        if(faith)return faith;\n        const experience = await experienceApi(");
+s=s.replace("['birthday_visible', 'done', 'authorized']","['birthday_visible', 'done', 'authorized','community_visible']");
+s=s.replace("if (merged.role === 'Integrante' && !merged.member_id)","if (['Integrante','Membro'].includes(merged.role) && !merged.member_id)");
+writeFileSync(file,s);
+let catalog=readFileSync('app/catalog.ts','utf8').replace("'Vice-líder', 'Integrante'], true)","'Vice-líder', 'Integrante', 'Membro'], true)");
+// Only change the profile role options, not the ministry position enum.
+catalog=catalog.replace("['Integrante', 'Líder', 'Vice-líder', 'Membro']","['Integrante', 'Líder', 'Vice-líder']");
+catalog=catalog.replace("f('agenda', 'Pauta', 'textarea')","f('agenda', 'Pauta', 'textarea'), f('community_visible','Publicar reunião para os membros da igreja','checkbox')");
+catalog=catalog.replace("f('deadline', 'Prazo', 'date')","f('deadline', 'Prazo', 'date'), f('community_visible','Publicar esta ata para os membros (reunião também deve estar publicada)','checkbox')");writeFileSync('app/catalog.ts',catalog);
