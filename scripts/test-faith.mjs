@@ -40,6 +40,11 @@ export async function testFaith({call,assert:baseAssert,ac,nl,pc,member,m2,louvo
  await call('faith/enrollments','POST',{course_id:course.id},mc,409);
  await call('faith/progress','POST',{lesson_id:draftLesson.id,done:true},mc,403);
  const progress=await call('faith/progress','POST',{lesson_id:lesson.id,done:true,profile_id:'outro'},mc);
+ const anotherLesson=await call('faith/lessons','POST',{course_id:course.id,title:'Outra aula',content:'Segundo conteúdo',sort_order:3,status:'Publicado'},ac);
+ await call('faith/progress/'+progress.id,'PATCH',{lesson_id:anotherLesson.id,done:true},mc,400);
+ await call('faith/progress/'+progress.id,'PATCH',{done:false},mc);
+ assert.equal((await call('faith/overview','GET',undefined,mc)).progress.find(p=>p.id===progress.id).done,0);
+ await call('faith/progress/'+progress.id,'PATCH',{done:true},mc);
  let overview=await call('faith/overview','GET',undefined,mc);assert.equal(overview.enrollments.find(e=>e.id===enroll.id).profile_id,login.user.id);assert.equal(overview.progress.find(p=>p.id===progress.id).profile_id,login.user.id);assert.ok(!overview.lessons.some(l=>l.id===draftLesson.id));assert.deepEqual(overview.names,{});
  await call('faith/progress/'+progress.id,'PATCH',{done:false},changed.cookie,403);
  await call('faith/enrollments/'+enroll.id,'PATCH',{status:'Concluído'},mc,400);

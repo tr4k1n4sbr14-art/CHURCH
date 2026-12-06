@@ -13,7 +13,21 @@ export async function adminApi(ctx:any):Promise<Response|null>{
  const get=async(table:string,value:string)=>{if(!tables.has(table))fail('Recurso não encontrado.',404);const r=await one(`SELECT * FROM admin_${table} WHERE id=? AND church_id=? AND deleted_at IS NULL`,value,p.church_id);if(!r)fail('Registro não encontrado.',404);return r;};
  const insert=(table:string,values:Row)=>{const record={id:crypto.randomUUID(),church_id:p.church_id,...values,created_at:at,updated_at:at};return {id:record.id,op:stmt(`INSERT INTO admin_${table} (${Object.keys(record).join(',')}) VALUES (${Object.keys(record).map(()=>'?').join(',')})`,...Object.values(record))};};
  const update=(table:string,value:string,values:Row)=>stmt(`UPDATE admin_${table} SET ${Object.keys(values).map(k=>k+'=?').join(',')},updated_at=? WHERE id=? AND church_id=?`,...Object.values(values),at,value,p.church_id);
- const commit=async(ops:any[],entity:string,value:string,changes:Row={})=>{const result=await db().batch([...ops,audit(p,request.method,'admin_'+entity,value,changes)]);if(['purchases','maintenance'].includes(entity)){const r=await get(entity,value);const isPurchase=entity==='purchases';const filter=isPurchase?"(id=? OR (role IN ('Administrador','Pastor') OR json_extract(permissions,'$.admin_approvals')=1) AND ?='Em análise')":"(id=? OR id=? OR (role IN ('Administrador','Pastor') OR json_extract(permissions,'$.admin_maintenance')=1) AND ?='Aberto')";const params=isPurchase?[r.created_by,r.status]:[r.created_by,r.responsible_id,r.status];const targets=await all("SELECT id FROM profiles WHERE church_id=? AND status='Ativo' AND deleted_at IS NULL AND id!=? AND "+filter,p.church_id,p.id,...params);if(targets.length)await db().batch(targets.slice(0,80).map((target:Row)=>stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',crypto.randomUUID(),p.church_id,target.id,isPurchase?'Solicitação de compra atualizada':'Chamado de manutenção atualizado',r.title+' · '+r.status+'. Acompanhe em Administrativo.',at,at)));}return result;};
+ const commit=async(ops:any[],entity:string,value:string,changes:Row={})=>{
+  const transaction=[...ops,audit(p,request.method,'admin_'+entity,value,changes)];
+  if(['purchases','maintenance'].includes(entity)){
+   const purchase=entity==='purchases';
+   const recipients=purchase?"(u.id=r.created_by OR (u.role IN ('Administrador','Pastor') OR json_extract(u.permissions,'$.admin_approvals')=1) AND r.status='Em análise')":"(u.id=r.created_by OR u.id=r.responsible_id OR (u.role IN ('Administrador','Pastor') OR json_extract(u.permissions,'$.admin_maintenance')=1) AND r.status='Aberto')";
+   // Read the updated row inside the same transaction: an alert failure must
+   // never leave a successful business operation reported as unsuccessful.
+   transaction.push(stmt(`INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at)
+    SELECT lower(hex(randomblob(16))),r.church_id,u.id,?,r.title || ' · ' || r.status || '. Acompanhe em Administrativo.',?,?
+    FROM admin_${entity} r JOIN profiles u ON u.church_id=r.church_id
+    WHERE r.id=? AND r.church_id=? AND r.deleted_at IS NULL AND u.status='Ativo' AND u.deleted_at IS NULL AND u.id!=? AND ${recipients}
+    ORDER BY u.id LIMIT 80`,purchase?'Solicitação de compra atualizada':'Chamado de manutenção atualizado',at,at,value,p.church_id,p.id));
+  }
+  return db().batch(transaction);
+ };
  const date=(value:any,optional=false)=>{if(optional&&!value)return '';if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value+'T12:00:00Z'))||new Date(value+'T12:00:00Z').toISOString().slice(0,10)!==value)fail('Informe uma data válida.');return value;};
  const month=(value:any)=>{if(typeof value!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))fail('Informe um mês válido.');return value;};
  const openPeriod=async(value:string)=>{if(await one("SELECT id FROM admin_closings WHERE church_id=? AND month>=? AND status='Fechado' AND deleted_at IS NULL",p.church_id,value.slice(0,7)))fail('Este mês está fechado. Reabra o período com justificativa ou registre a correção em um período aberto.',409);};

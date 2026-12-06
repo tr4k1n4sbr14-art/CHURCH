@@ -4,7 +4,7 @@ export const DEMO_CHURCH='demo-igreja-familia';
 export const DEMO_EMAIL='teste@igrejafamilia.demo';
 export const DEMO_HASH='65089c38-789b-4122-ac84-88b6a051a3d4:a8e930b0b0efcd86612eb6d0a809572d185a350546ae083abd2306f9c32ec7cf';
 export async function ensureDemo(db:D1Database){
- const existing=await db.prepare('SELECT id FROM profiles WHERE id=? AND church_id=? AND deleted_at IS NULL').bind('demo-visitor',DEMO_CHURCH).first();if(existing)return;
+ const existing=await db.prepare('SELECT id FROM profiles WHERE id=? AND church_id=? AND deleted_at IS NULL').bind('demo-visitor',DEMO_CHURCH).first();if(existing){await refreshDemoDates(db);return;}
  const at=new Date().toISOString(),future=new Date();future.setUTCDate(future.getUTCDate()+3);future.setUTCHours(21,0,0,0);const past=new Date(future);past.setUTCMonth(past.getUTCMonth()-1);const next=new Date(future);next.setUTCDate(next.getUTCDate()+1);
  const ops:D1PreparedStatement[]=[];
  const add=(table:string,data:Record<string,any>,timed=true)=>{const row={...data,...(timed?{created_at:at,updated_at:at}:{})};ops.push(db.prepare(`INSERT OR IGNORE INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(()=>'?').join(',')})`).bind(...Object.values(row)));};
@@ -47,5 +47,31 @@ export async function ensureDemo(db:D1Database){
  add('audit_logs',{id:'demo-audit',church_id:cid,actor_id:'demo-visitor',action:'Ambiente de demonstração preparado',entity:'churches',entity_id:cid,changes:'{"dados":"fictícios"}',created_at:at},false);
  // Under 100 statements. Inserts are idempotent, scoped to the demo tenant,
  // and committed together so concurrent first visits cannot create partial data.
+ await db.batch(ops);
+}
+
+// Keep the read-only examples useful after their original event has passed.
+// Only known synthetic records are moved; real church data and history stay intact.
+async function refreshDemoDates(db:D1Database){
+ const event=await db.prepare('SELECT start_at FROM events WHERE id=? AND church_id=? AND deleted_at IS NULL').bind('demo-event',DEMO_CHURCH).first<{start_at:string}>();
+ if(!event||Date.parse(event.start_at)>Date.now())return;
+ const future=new Date();future.setUTCDate(future.getUTCDate()+3);future.setUTCHours(21,0,0,0);
+ const delta=future.getTime()-Date.parse(event.start_at),at=new Date().toISOString(),ops:D1PreparedStatement[]=[];
+ const sets:[string,string[],string[]][]=[
+  ['schedules',Array.from({length:5},(_,i)=>'demo-schedule-'+i),['start_at','end_at','arrival_at']],
+  ['meetings',['demo-meeting'],['start_at']],
+  ['children_lessons',['demo-lesson'],['start_at']],
+  ['dance_presentations',['demo-presentation'],['rehearsal_at']],
+  ['experience_availability',['demo-availability'],['start_at','end_at']],
+ ];
+ for(const [table,ids,fields] of sets){
+  for(const id of ids){
+   const row=await db.prepare(`SELECT * FROM ${table} WHERE id=? AND church_id=? AND deleted_at IS NULL`).bind(id,DEMO_CHURCH).first<Record<string,any>>();if(!row)continue;
+   const values=fields.map(key=>row[key]?new Date(Date.parse(row[key])+delta).toISOString():row[key]);
+   ops.push(db.prepare(`UPDATE ${table} SET ${fields.map(key=>key+'=?').join(',')},updated_at=? WHERE id=? AND church_id=? AND EXISTS (SELECT 1 FROM events WHERE id='demo-event' AND church_id=? AND start_at=?)`).bind(...values,at,id,DEMO_CHURCH,DEMO_CHURCH,event.start_at));
+  }
+ }
+ // Advance the anchor last so simultaneous demo logins cannot shift twice.
+ ops.push(db.prepare('UPDATE events SET start_at=?,updated_at=? WHERE id=? AND church_id=? AND start_at=?').bind(future.toISOString(),at,'demo-event',DEMO_CHURCH,event.start_at));
  await db.batch(ops);
 }

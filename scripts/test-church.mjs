@@ -148,6 +148,18 @@ for(const [path,method,body]of [['members','POST',{name:'Invasão',church_id:'ch
 await call('files/'+material.id,'GET',undefined,demo.cookie,404);
 await call('notifications/read','POST',{},demo.cookie);
 await call('auth/demo','POST',{});const demoAgain=await call('boot','GET',undefined,demo.cookie);assert.equal(demoAgain.members.length,10);assert.equal(demoAgain.profiles.length,1);checks+=2;
+// Returning visitors still see upcoming examples, without changing real dates or history.
+const realScheduleDate=db.prepare('SELECT start_at FROM schedules WHERE id=?').get(schedule.id).start_at;
+const historicDemoDate=db.prepare("SELECT start_at FROM schedules WHERE id='demo-history-0'").get().start_at;
+const oldDemoDelta=Date.parse('2020-01-01T21:00:00.000Z')-Date.parse(demoAgain.events.find(e=>e.id==='demo-event').start_at);
+for(const [table,where,fields]of [['events',"id='demo-event'",['start_at']],['schedules',"id LIKE 'demo-schedule-%'",['start_at','arrival_at']],['meetings',"id='demo-meeting'",['start_at']],['children_lessons',"id='demo-lesson'",['start_at']],['dance_presentations',"id='demo-presentation'",['rehearsal_at']],['experience_availability',"id='demo-availability'",['start_at','end_at']]]){
+ for(const row of db.prepare(`SELECT * FROM ${table} WHERE ${where} AND church_id='demo-igreja-familia'`).all())db.prepare(`UPDATE ${table} SET ${fields.map(f=>f+'=?').join(',')} WHERE id=?`).run(...fields.map(f=>row[f]?new Date(Date.parse(row[f])+oldDemoDelta).toISOString():row[f]),row.id);
+}
+await Promise.all([call('auth/demo','POST',{}),call('auth/demo','POST',{})]);
+const renewedDemo=await call('boot','GET',undefined,demo.cookie),renewedEvent=renewedDemo.events.find(e=>e.id==='demo-event'),renewedSchedule=renewedDemo.schedules.find(s=>s.id==='demo-schedule-0');
+assert.ok(Date.parse(renewedEvent.start_at)>Date.now());assert.equal(renewedSchedule.start_at,renewedEvent.start_at);assert.equal(Date.parse(renewedSchedule.start_at)-Date.parse(renewedSchedule.arrival_at),3600000);
+assert.equal(renewedDemo.children_lessons.find(l=>l.id==='demo-lesson').start_at,renewedEvent.start_at);checks++;
+assert.equal(db.prepare('SELECT start_at FROM schedules WHERE id=?').get(schedule.id).start_at,realScheduleDate);assert.equal(db.prepare("SELECT start_at FROM schedules WHERE id='demo-history-0'").get().start_at,historicDemoDate);checks+=5;
 const demoLogin=await call('auth/login','POST',{email:'teste@igrejafamilia.demo',password:'Familia#Teste2026!'});await call('boot','GET',undefined,demoLogin.cookie);
 const realAgain=await call('boot','GET',undefined,ac);assert.equal(realAgain.members.length,5);assert.equal(realAgain.church.id,'church');assert.equal(realAgain.user.demo,false);assert.ok(!JSON.stringify(realAgain.members).includes('Pessoa exemplo'));checks+=4;
 await call('auth/logout','POST',{},demo.cookie);await call('boot','GET',undefined,demo.cookie,401);

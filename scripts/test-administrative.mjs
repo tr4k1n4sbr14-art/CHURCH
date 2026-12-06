@@ -52,6 +52,14 @@ export async function testAdministrative({call,assert:baseAssert,ac,nl,pc,change
  await call('administrative/loans/'+realLoan.id+'/return','POST',{returned_date:'2026-02-18'},ac);
  await call('administrative/loans/'+realLoan.id+'/return','POST',{returned_date:'2026-02-19'},ac,409);
  const ticket=await call('administrative/maintenance','POST',{title:'Armário com porta solta',description:'A dobradiça precisa de ajuste.',location:'Sala nova',asset_id:received.asset_id,priority:'Alta'},mc);
+ assert.ok(db.prepare("SELECT id FROM notifications WHERE church_id='church' AND profile_id=? AND title='Chamado de manutenção atualizado' AND content LIKE ?").get(adminProfile,'Armário com porta solta%'));
+ // An alert write failing rolls back the business change and its audit together.
+ db.exec("CREATE TRIGGER test_reject_admin_alert BEFORE INSERT ON notifications WHEN NEW.title='Chamado de manutenção atualizado' BEGIN SELECT RAISE(ABORT,'TEST_ALERT_FAILURE'); END;");
+ try{
+  await call('administrative/maintenance/'+ticket.id+'/progress','POST',{status:'Em execução'},ac,500);
+  assert.equal(db.prepare('SELECT status FROM admin_maintenance WHERE id=?').get(ticket.id).status,'Aberto');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE entity='admin_maintenance' AND entity_id=?").get(ticket.id).n,1);
+ }finally{db.exec('DROP TRIGGER test_reject_admin_alert');}
  assert.equal((await overview(mc)).maintenance.length,1);assert.equal((await overview(mediaCookie)).maintenance.length,0);
  await call('administrative/maintenance/'+ticket.id+'/progress','POST',{status:'Concluído',resolution:'Indevido'},mc,403);
  await call('administrative/maintenance/'+ticket.id+'/progress','POST',{status:'Concluído',resolution:'Dobradiça substituída',cost_cents:3000,supplier:'Prestador teste',completed_date:'2026-02-19',due_date:'2026-03-01'},ac);
