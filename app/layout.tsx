@@ -10,7 +10,7 @@ import "./devotional.css";
 import "./admin.css";
 
 export const metadata: Metadata = {
-  title: "IGREJA FAMILIA · Gestão ministerial",
+  title: "FAMILIA IGREJA · Gestão ministerial",
   description: "Pessoas, ministérios e propósito em um só lugar.",
   icons: {
     icon: "/logo-igreja-familia.png",

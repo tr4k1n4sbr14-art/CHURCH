@@ -9,7 +9,7 @@ export async function ensureDemo(db:D1Database){
  const ops:D1PreparedStatement[]=[];
  const add=(table:string,data:Record<string,any>,timed=true)=>{const row={...data,...(timed?{created_at:at,updated_at:at}:{})};ops.push(db.prepare(`INSERT OR IGNORE INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(()=>'?').join(',')})`).bind(...Object.values(row)));};
  const cid=DEMO_CHURCH;
- add('churches',{id:cid,name:'IGREJA FAMILIA — DEMONSTRAÇÃO',timezone:'America/Sao_Paulo',birthday_privacy:1});
+ add('churches',{id:cid,name:'FAMILIA IGREJA — DEMONSTRAÇÃO',timezone:'America/Sao_Paulo',birthday_privacy:1});
  add('events',{id:'demo-event',church_id:cid,title:'Encontro de demonstração',type:'Culto',start_at:future.toISOString(),location:'Local de exemplo',description:'Evento fictício para avaliação das telas.'});
  const names=['Louvor','Mídia','Dança','Infantil','Diaconato'],roles=['Vocal','Operador de transmissão','Dançarino','Professor','Recepção'];
  for(let i=0;i<5;i++){

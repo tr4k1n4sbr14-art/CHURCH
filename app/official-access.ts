@@ -28,3 +28,24 @@ export async function activateOwner(ctx:any){
  operations.push(stmt("DELETE FROM sessions WHERE profile_id=? AND church_id='church'",profile.id),audit(profile,'Administrador ativado pelo proprietário','profiles',profile.id,{email:profile.email}));
  await db().batch(operations);return session(profile,request);
 }
+
+export async function registerMember(ctx:any){
+ const {request,body,env,one,stmt,db,password,passwordCheck,throttle,audit,fail,session}=ctx;
+ if(request.method!=='POST')fail('Método não permitido.',405);
+ await throttle('register-ip:'+clientAddress(request,env),12);
+ const name=typeof body.name==='string'?body.name.trim():'',email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
+ if(!name||name.length>150||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('Informe nome completo e e-mail válido.');
+ passwordCheck(body.password);
+ if(!await one("SELECT id FROM churches WHERE id='church'"))fail('A igreja ainda não está disponível para cadastros.',409);
+ if(await one('SELECT id FROM profiles WHERE email=?',email))fail('Não foi possível cadastrar este e-mail. Entre na sua conta ou solicite recuperação ao administrador.',409);
+ // A matching email alone never grants access to an existing person's private records.
+ const matching=await one("SELECT id FROM members WHERE church_id='church' AND email=? AND deleted_at IS NULL",email);
+ const at=new Date().toISOString(),memberId=crypto.randomUUID();
+ const p={id:crypto.randomUUID(),church_id:'church',member_id:memberId,name,email,role:'Membro',permissions:'{}',status:'Ativo',password_hash:await password(body.password),created_at:at,updated_at:at};
+ await db().batch([
+  stmt('INSERT INTO members (id,church_id,name,email,status,joined_at,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',memberId,'church',name,matching?null:email,'Ativo',at.slice(0,10),'Autocadastro público. Conferir identidade antes de vincular a registros existentes.',at,at),
+  stmt('INSERT INTO profiles (id,church_id,member_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',p.id,'church',memberId,name,email,'Membro','{}','Ativo',p.password_hash,at,at),
+  audit(p,'Conta de membro criada na comunidade','profiles',p.id,{self_registration:true})
+ ]);
+ return session(p,request);
+}

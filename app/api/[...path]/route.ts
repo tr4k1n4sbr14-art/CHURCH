@@ -10,7 +10,7 @@ import {experienceApi} from '../../experience-api';
 import { env } from 'cloudflare:workers';
 import {dataProtection} from '../../data-protection';
 import {passwordHash,verifyPassword} from '../../auth-security';
-import {activateOwner,activationAvailable,allowedOrigin,demoEnabled,trustedGateway,clientAddress} from '../../official-access';
+import {registerMember,activateOwner,activationAvailable,allowedOrigin,demoEnabled,trustedGateway,clientAddress} from '../../official-access';
 import {DEMO_CHURCH,DEMO_EMAIL,DEMO_HASH,ensureDemo} from '../../demo';
 import { specialFields, specialRequired, specialRefs, specialKind, validLink } from '../../specialized-config';
 export const dynamic = 'force-dynamic';
@@ -253,6 +253,7 @@ async function handle(request: Request) {
         }
         if (action === 'auth/status')
             return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:demoEnabled(env),owner_activation_available:await activationAvailable(env,one),gateway:trustedGateway(request,env),data_protection:{enabled:protection().configured(),migration:(await one("SELECT status FROM security_tasks WHERE name='storage-encryption-v1'"))?.status||'pending'} });
+        if(action==='auth/register')return await registerMember({request,body,env,one,stmt,db,password,passwordCheck,throttle,audit,fail,session});
         if(action==='auth/activate-owner')return await activateOwner({request,body,env,one,stmt,db,hash,password,passwordCheck,throttle,audit,fail,session});
         if (action === 'auth/setup' && request.method === 'POST') {
             if (await one("SELECT id FROM churches WHERE id='church' LIMIT 1"))
@@ -265,7 +266,7 @@ async function handle(request: Request) {
                 fail('Preencha igreja, nome e e-mail válido.');
             const cid = 'church', pid = uuid(), at = now();
             const p = { id: pid, church_id: cid, name: body.name.trim(), email: body.email.trim().toLowerCase(), role: 'Administrador', permissions: '{}', status: 'Ativo', password_hash: await password(body.password), created_at: at, updated_at: at };
-            const batch = [stmt('INSERT INTO churches (id,name,created_at,updated_at) VALUES (?,?,?,?)', cid, body.church_name.trim(), at, at), stmt('INSERT INTO profiles (id,church_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', pid, cid, p.name, p.email, p.role, '{}', 'Ativo', p.password_hash, at, at)];
+            const batch = [stmt('INSERT INTO churches (id,name,created_at,updated_at) VALUES (?,?,?,?)', cid, 'FAMILIA IGREJA', at, at), stmt('INSERT INTO profiles (id,church_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', pid, cid, p.name, p.email, p.role, '{}', 'Ativo', p.password_hash, at, at)];
             const seed: Record<string, string[]> = { 'Louvor': ['Vocal', 'Vocal de apoio', 'Tecladista', 'Guitarrista', 'Baixista', 'Baterista', 'Violonista'], 'Mídia': ['Operador de som', 'Operador de transmissão', 'Projeção', 'Fotografia', 'Filmagem', 'Operador de câmera', 'Designer'], 'Dança': ['Dançarino', 'Coreógrafo', 'Responsável'], 'Infantil': ['Professor', 'Auxiliar', 'Responsável de turma'], 'Diaconato': ['Diácono', 'Recepção', 'Organização', 'Acolhimento', 'Apoio aos cultos', 'Responsável de setor'] };
             for (const [name, roles] of Object.entries(seed)) {
                 const mid = uuid();

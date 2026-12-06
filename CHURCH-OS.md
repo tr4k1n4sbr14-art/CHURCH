@@ -133,3 +133,8 @@ O sistema registra responsáveis de retirada que já possuam cadastro de integra
 
 Foram concluídas **187 verificações automatizadas**, incluindo os testes anteriores e testes de módulos especializados, ordenação de repertório, arquivos em armazenamento R2 isolado, visibilidade de rascunhos, links inválidos, tarefas do próprio responsável, aulas, setores e retirada infantil autorizada. A base local de verificação é separada da produção; escalas identificadas como `[TESTE LOCAL]` não são publicadas no banco da igreja.
 
+
+## FAMILIA IGREJA: comunidade única
+O cadastro público cria somente contas Membro na igreja fixa church, com sessão individual e sem privilégios administrativos. Não existe criação de outra igreja no autocadastro. E-mails de registros anteriores não vinculam pessoas automaticamente: a administração deve conferir a identidade antes de reconciliar cadastros. Não há envio de verificação de e-mail configurado.
+
+Em qualquer ministério, Materiais > Adicionar arquivo ou link cadastra o título, categoria, link opcional e visibilidade; os detalhes abrem em seguida para anexar PDF, documento, imagem, áudio ou vídeo de até 8 MB. Use um material por arquivo; um link pode acompanhar o anexo. Arquivos continuam protegidos por acesso e criptografia no servidor.
