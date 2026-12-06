@@ -43,6 +43,8 @@ function Empty({ title = 'Ainda não há registros', text = 'Os registros aparec
 }) { return <div className="empty"><span className="empty-icon"><Church size={25} strokeWidth={1.4}/></span><h3>{title}</h3><p>{text}</p>{action}</div>; }
 export default function ChurchApp() {
     const [data, setData] = useState<Row | null>(null), [configured, setConfigured] = useState<boolean | null>(null), [loading, setLoading] = useState(true), [page, setPage] = useState('dashboard'),[adminSection,setAdminSection]=useState('overview'), [search, setSearch] = useState(''), [minFilter, setMinFilter] = useState(''), [statusFilter, setStatusFilter] = useState(''), [modal, setModal] = useState<Row | null>(null), [detail, setDetail] = useState<Row | null>(null), [toast, setToast] = useState<Row | null>(null), [mobile, setMobile] = useState(false), [busy, setBusy] = useState(false), [authMode, setAuthMode] = useState('login'), [authError, setAuthError] = useState(''), [calDate, setCalDate] = useState(new Date()), [calMode, setCalMode] = useState('month'), [view, setView] = useState('pipeline'), [selectedMinistry, setSelectedMinistry] = useState(''),[ministrySection,setMinistrySection]=useState('overview'), [birthMonth, setBirthMonth] = useState(new Date().getMonth() + 1), [reportStart, setReportStart] = useState(new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10)), [reportEnd, setReportEnd] = useState(today()), [confirm, setConfirm] = useState<Row | null>(null);
+    const [authCapabilities,setAuthCapabilities]=useState({demoAvailable:false,ownerActivationAvailable:false});
+    const applyAuthStatus=(s:Row)=>{setConfigured(s.configured);setAuthCapabilities({demoAvailable:!!s.demo_available,ownerActivationAvailable:!!s.owner_activation_available});if(window.location.hash==='#ativar'&&s.owner_activation_available)setAuthMode('activate');};
     const user = data?.user, demo=!!user?.demo, admin = user?.role === 'Administrador', isChurchMember = user?.role === 'Membro', isMember = ['Integrante','Membro'].includes(user?.role), manage = !!user && !demo && (admin || user.role === 'Líder' || (['Vice-líder', 'Pastor'].includes(user.role) && user.permissions?.manage)), childrenAccess = admin || (manage && user?.permissions?.children);
     const list = (key: string): Row[] => data?.[key] || [], find = (key: string, id: any) => list(key).find(r => r.id === id), minName = (id: any) => find('ministries', id)?.name || 'Toda a igreja';
     const notify = (text: string, error = false) => { setToast({ text, error }); setTimeout(() => setToast(null), 6000); };
@@ -51,7 +53,7 @@ export default function ChurchApp() {
         (async () => {
             try {
                 const s = await api('auth/status');
-                setConfigured(s.configured);
+                applyAuthStatus(s);
                 if (s.configured)
                     await refresh();
             }
@@ -70,7 +72,7 @@ export default function ChurchApp() {
         if (alive)
             setData(fresh);
     }
-    catch { } }; const timer = window.setInterval(sync, 60000); window.addEventListener('focus', sync); return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', sync); }; }, [data?.user?.id]);
+    catch (e:any) { if(alive&&e.status===401)setData(null); } }; const timer = window.setInterval(sync, 60000); window.addEventListener('focus', sync); return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', sync); }; }, [data?.user?.id]);
     const go = (p: string) => { if(!window.dispatchEvent(new Event('igreja-before-navigation',{cancelable:true})))return; setPage(p); setSearch(''); setMinFilter(''); setStatusFilter(''); setDetail(null); setMobile(false); };
     const mutate = async (path: string, method: string, body: any, message = 'Salvo com sucesso.') => {
         setBusy(true);
@@ -111,13 +113,15 @@ export default function ChurchApp() {
         setAuthError('');
         const b = Object.fromEntries(new FormData(e.currentTarget));
         try {
-            await api(configured ? (authMode === 'reset' ? 'auth/reset' : 'auth/login') : 'auth/setup', 'POST', b);
+            await api(configured ? (authMode === 'activate'?'auth/activate-owner':authMode === 'reset' ? 'auth/reset' : 'auth/login') : 'auth/setup', 'POST', b);
             if (authMode === 'reset') {
                 setAuthMode('login');
                 notify('Senha redefinida. Entre com sua nova senha.');
             }
-            else
+            else {
+                if(authMode==='activate'){setAuthMode('login');setAuthCapabilities(c=>({...c,ownerActivationAvailable:false}));window.history.replaceState(null,'',window.location.pathname+window.location.search);}
                 await refresh();
+            }
         }
         catch (e: any) {
             setAuthError(e.message);
@@ -130,9 +134,29 @@ export default function ChurchApp() {
     const csv = (rows: Row[], cols: string[], filename: string) => { const escape = (x: any) => '"' + String(x ?? '').replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""') + '"'; const content = '\uFEFF' + [cols.map(c => labels[c] || c), ...rows.map(r => cols.map(c => fmt(c, r[c])))].map(r => r.map(escape).join(';')).join('\r\n'); const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' })); const a = document.createElement('a'); a.href = url; a.download = filename + '.csv'; a.click(); URL.revokeObjectURL(url); };
     if (loading)
         return <main className="loading-screen"><Brand /><LoaderCircle className="spin"/><p>Preparando seu espaço…</p></main>;
-    if (!data&&configured===null)return <main className="loading-screen"><Brand/><h2>Não foi possível conectar ao sistema</h2><p role="alert">{authError||'Verifique sua conexão e tente novamente.'}</p><button className="btn primary" onClick={async()=>{setLoading(true);try{const s=await api('auth/status');setConfigured(s.configured);if(s.configured)try{await refresh();}catch(e:any){if(e.status!==401)throw e;}setAuthError('');}catch(e:any){setAuthError(e.message);}finally{setLoading(false);}}}>Tentar novamente</button></main>;
+    if (!data&&configured===null)return <main className="loading-screen"><Brand/><h2>Não foi possível conectar ao sistema</h2><p role="alert">{authError||'Verifique sua conexão e tente novamente.'}</p><button className="btn primary" onClick={async()=>{setLoading(true);try{const s=await api('auth/status');applyAuthStatus(s);if(s.configured)try{await refresh();}catch(e:any){if(e.status!==401)throw e;}setAuthError('');}catch(e:any){setAuthError(e.message);}finally{setLoading(false);}}}>Tentar novamente</button></main>;
     if (!data)
-        return <main className="auth-layout"><section className="auth-story"><Brand /><div className="auth-message"><span className="eyebrow">PESSOAS. DONS. PROPÓSITO.</span><h1>Mais conexão.<br />Mais cuidado.<br /><em>Um só propósito.</em></h1><p>Um lugar para organizar os ministérios e dedicar mais tempo ao que realmente importa: pessoas.</p><div className="auth-ministries">{names.map((n, i) => { const Icon = icons[i]; return <span key={n}><Icon size={17}/>{n}</span>; })}</div></div><small>IGREJA FAMILIA · Sua comunidade, mais próxima.</small></section><section className="auth-main"><div className="auth-card"><span className="eyebrow">SEU ESPAÇO DE GESTÃO MINISTERIAL</span><h2>{!configured ? 'Vamos começar.' : authMode === 'reset' ? 'Recuperar acesso' : 'Bem-vindo de volta.'}</h2><p>{!configured ? 'Configure sua igreja e o primeiro administrador.' : authMode === 'reset' ? 'Peça ao administrador um código de recuperação válido por 30 minutos.' : 'Entre para acompanhar sua comunidade.'}</p><form onSubmit={authSubmit}>{!configured && <><label>Nome da igreja<input name="church_name" autoComplete="organization" required maxLength={150}/></label><label>Seu nome completo<input name="name" autoComplete="name" required maxLength={150}/></label></>}{authMode === 'reset' ? <label>Código de recuperação<input name="token" required autoComplete="off"/></label> : <label>E-mail<input name="email" type="email" autoComplete="username" required/></label>}<label>{authMode === 'reset' ? 'Nova senha' : 'Senha'}<input name="password" type="password" minLength={!configured || authMode === 'reset' ? 12 : 1} maxLength={128} autoComplete={configured && authMode !== 'reset' ? 'current-password' : 'new-password'} required placeholder={!configured || authMode === 'reset' ? 'Mínimo de 12 caracteres' : 'Sua senha'}/></label>{authError && <div role="alert" className="error-box">{authError}</div>}<button className="btn primary wide" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin"/> : null}{!configured ? 'Criar meu espaço' : authMode === 'reset' ? 'Redefinir senha' : 'Entrar no IGREJA FAMILIA'}<ArrowRight size={17}/></button></form>{configured && <button className="text-btn auth-forgot" onClick={() => { setAuthMode(authMode === 'reset' ? 'login' : 'reset'); setAuthError(''); }}>{authMode === 'reset' ? 'Voltar para o login' : 'Esqueci minha senha'}</button>}{configured&&authMode!=='reset'&&<div className="demo-access"><span>QUER CONHECER O SISTEMA?</span><button type="button" className="btn demo-login wide" disabled={busy} onClick={enterDemo}><ArrowUpRight size={17}/>Entrar na demonstração</button><p>Dados fictícios · Somente consulta · Sem cadastro</p></div>}<div className="auth-security"><ShieldCheck size={15}/>Login individual · Acesso protegido</div></div></section>{toast && <div className="toast" role="status">{toast.text}</div>}</main>;
+        return <main className="auth-layout">
+            <section className="auth-story"><Brand/><div className="auth-message"><span className="eyebrow">PESSOAS. DONS. PROPÓSITO.</span><h1>Mais conexão.<br/>Mais cuidado.<br/><em>Um só propósito.</em></h1><p>Um lugar para organizar os ministérios e dedicar mais tempo ao que realmente importa: pessoas.</p><div className="auth-ministries">{names.map((n,i)=>{const Icon=icons[i];return <span key={n}><Icon size={17}/>{n}</span>;})}</div></div><small>IGREJA FAMILIA · Sua comunidade, mais próxima.</small></section>
+            <section className="auth-main"><div className="auth-card">
+                <span className="eyebrow">{authCapabilities.demoAvailable?'SEU ESPAÇO DE GESTÃO MINISTERIAL':'IGREJA FAMILIA · ACESSO OFICIAL'}</span>
+                <h2>{!configured?'Vamos começar.':authMode==='activate'?'Ativar administrador':authMode==='reset'?'Recuperar acesso':'Bem-vindo de volta.'}</h2>
+                <p>{!configured?'Configure sua igreja e o primeiro administrador.':authMode==='activate'?'Use o código entregue pelo proprietário e defina sua senha pessoal para administrar a igreja.':authMode==='reset'?'Peça ao administrador um código de recuperação válido por 30 minutos.':'Entre com sua conta da igreja para acompanhar sua comunidade.'}</p>
+                <form onSubmit={authSubmit}>
+                    {!configured&&<label>Nome da igreja<input name="church_name" autoComplete="organization" required maxLength={150}/></label>}
+                    {(!configured||authMode==='activate')&&<label>Seu nome completo<input name="name" autoComplete="name" required maxLength={150}/></label>}
+                    {authMode!=='reset'&&<label>E-mail<input name="email" type="email" autoComplete="username" required maxLength={254}/></label>}
+                    {(authMode==='reset'||authMode==='activate')&&<label>{authMode==='activate'?'Código de ativação':'Código de recuperação'}<input name="token" type="password" required autoComplete="off" maxLength={128}/></label>}
+                    <label>{authMode==='reset'||authMode==='activate'?'Nova senha':'Senha'}<input name="password" type="password" minLength={!configured||authMode!=='login'?12:1} maxLength={128} autoComplete={configured&&authMode==='login'?'current-password':'new-password'} required placeholder={!configured||authMode!=='login'?'Mínimo de 12 caracteres':'Sua senha'}/></label>
+                    {authError&&<div role="alert" className="error-box">{authError}</div>}
+                    <button className="btn primary wide" disabled={busy}>{busy?<LoaderCircle size={17} className="spin"/>:null}{!configured?'Criar meu espaço':authMode==='activate'?'Ativar meu acesso oficial':authMode==='reset'?'Redefinir senha':'Entrar no IGREJA FAMILIA'}<ArrowRight size={17}/></button>
+                </form>
+                {configured&&<button className="text-btn auth-forgot" onClick={()=>{setAuthMode(authMode==='login'?'reset':'login');setAuthError('');}}>{authMode==='login'?'Esqueci minha senha':'Voltar para o login'}</button>}
+                {configured&&authCapabilities.ownerActivationAvailable&&authMode==='login'&&<button className="btn secondary wide" onClick={()=>{setAuthMode('activate');setAuthError('');}}>Tenho um código de ativação</button>}
+                {configured&&authCapabilities.demoAvailable&&authMode==='login'&&<div className="demo-access"><span>QUER CONHECER O SISTEMA?</span><button type="button" className="btn demo-login wide" disabled={busy} onClick={enterDemo}><ArrowUpRight size={17}/>Entrar na demonstração</button><p>Dados fictícios · Somente consulta · Sem cadastro</p></div>}
+                <div className="auth-security"><ShieldCheck size={15}/>Login individual · Acesso protegido</div>
+            </div></section>{toast&&<div className="toast" role="status">{toast.text}</div>}
+        </main>;
     const activeMembers = list('members').filter(r => r.status === 'Ativo'), activeMinistries = list('ministries').filter(r => r.status === 'Ativo'), upcoming = list('schedules').filter(r => r.start_at >= today() && r.status !== 'Concluída').sort((a, b) => a.start_at.localeCompare(b.start_at)), events = list('events').filter(r => r.start_at >= today()).sort((a, b) => a.start_at.localeCompare(b.start_at)), assignments = list('schedule_assignments'), pending = list('absence_requests').filter(r => r.status === 'Pendente'), present = list('attendance').filter(r => r.status === 'Presente').length, rate = list('attendance').length ? Math.round(present / list('attendance').length * 100) : null, unread = list('notifications').filter(r => !r.read_at).length;
     const weekEnd = new Date();
     weekEnd.setDate(weekEnd.getDate() + 7);

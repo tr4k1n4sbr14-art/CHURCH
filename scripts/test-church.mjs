@@ -1,5 +1,6 @@
 import {testAdministrative} from './test-administrative.mjs';
 import {testSecurity} from './test-security.mjs';
+import {testOfficial} from './test-official.mjs';
 import {testDailyChoice} from './test-daily-choice.mjs';
 import {testDevotionals} from './test-devotionals.mjs';
 import {testFaith} from './test-faith.mjs';
@@ -172,6 +173,7 @@ const faithChecks=await testFaith({call,assert,ac,nl,pc,member,m2,louvor,midia,c
 const devotionalChecks=await testDevotionals({call,assert,ac,nl,pc,changed,db});checks+=devotionalChecks;
 const dailyChoiceChecks=await testDailyChoice({call,assert,ac,nl,pc,vc,changed,mediaCookie,m2,midia,member,db});checks+=dailyChoiceChecks;
 const administrativeChecks=await testAdministrative({call,assert,ac,nl,pc,changed,mediaCookie,member,m2,m3,louvor,midia,db,route});checks+=administrativeChecks;
-checks+=await testSecurity({call,assert,ac,changed,db,route,member,files});
+const securityChecks=await testSecurity({call,assert,ac,changed,db,route,member,files});checks+=securityChecks;
+const officialChecks=await testOfficial({call,assert,ac,db});checks+=officialChecks;
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 

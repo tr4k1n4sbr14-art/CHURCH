@@ -10,6 +10,7 @@ import {experienceApi} from '../../experience-api';
 import { env } from 'cloudflare:workers';
 import {dataProtection} from '../../data-protection';
 import {passwordHash,verifyPassword} from '../../auth-security';
+import {activateOwner,activationAvailable,allowedOrigin,demoEnabled,trustedGateway,clientAddress} from '../../official-access';
 import {DEMO_CHURCH,DEMO_EMAIL,DEMO_HASH,ensureDemo} from '../../demo';
 import { specialFields, specialRequired, specialRefs, specialKind, validLink } from '../../specialized-config';
 export const dynamic = 'force-dynamic';
@@ -229,8 +230,7 @@ async function handle(request: Request) {
         const uploadRequest = (path[0] === 'library_materials' && path[2] === 'file') || (path[0]==='administrative'&&path[1]==='documents'&&request.method==='POST');
         const bodyLimit = uploadRequest ? 12000000 : 2000000;
         if (request.method !== 'GET') {
-            const origin = request.headers.get('origin');
-            if (request.headers.get('sec-fetch-site')==='cross-site'||(origin && origin !== new URL(request.url).origin))
+            if (!allowedOrigin(request,env))
                 fail('Origem inválida.', 403);
             if (!request.headers.get('content-type')?.includes('application/json'))
                 fail('Use JSON.', 415);
@@ -252,7 +252,8 @@ async function handle(request: Request) {
             }
         }
         if (action === 'auth/status')
-            return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:true,data_protection:{enabled:protection().configured(),migration:(await one("SELECT status FROM security_tasks WHERE name='storage-encryption-v1'"))?.status||'pending'} });
+            return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:demoEnabled(env),owner_activation_available:await activationAvailable(env,one),gateway:trustedGateway(request,env),data_protection:{enabled:protection().configured(),migration:(await one("SELECT status FROM security_tasks WHERE name='storage-encryption-v1'"))?.status||'pending'} });
+        if(action==='auth/activate-owner')return await activateOwner({request,body,env,one,stmt,db,hash,password,passwordCheck,throttle,audit,fail,session});
         if (action === 'auth/setup' && request.method === 'POST') {
             if (await one("SELECT id FROM churches WHERE id='church' LIMIT 1"))
                 fail('A igreja já foi configurada.', 409);
@@ -277,8 +278,9 @@ async function handle(request: Request) {
         }
         if (action === 'auth/login' && request.method === 'POST') {
             const email = String(body.email || '').trim().toLowerCase();
+            if(email===DEMO_EMAIL&&!demoEnabled(env))fail('A demonstração não está disponível nesta entrada oficial.',403);
             if(email.length>254||typeof body.password!=='string'||body.password.length>128)fail('E-mail ou senha inválidos.',401);
-            const ip=request.headers.get('cf-connecting-ip')||'local';await throttle('login-ip:'+ip,120);
+            const ip=clientAddress(request,env);await throttle('login-ip:'+ip,120);
             const key=await throttle('login-account:'+email,8);
             if(email===DEMO_EMAIL){if(!await verifyPassword(body.password,DEMO_HASH))fail('E-mail ou senha inválidos.',401);await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());}
             const p = await one('SELECT * FROM profiles WHERE email=? AND status=? AND deleted_at IS NULL', email, 'Ativo');
@@ -291,11 +293,12 @@ async function handle(request: Request) {
             return session(p, request);
         }
         if(action==='auth/demo'&&request.method==='POST'){
-            await throttle('demo-ip:'+(request.headers.get('cf-connecting-ip')||'local'),30);
+            if(!demoEnabled(env))fail('A demonstração não está disponível nesta entrada oficial.',403);
+            await throttle('demo-ip:'+clientAddress(request,env),30);
             await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());const visitor=await one('SELECT * FROM profiles WHERE id=? AND church_id=? AND status=? AND deleted_at IS NULL','demo-visitor',DEMO_CHURCH,'Ativo');if(!visitor)fail('A demonstração está indisponível.',503);return session(visitor,request);
         }
         if (action === 'auth/reset' && request.method === 'POST') {
-            await throttle('reset-ip:'+(request.headers.get('cf-connecting-ip')||'local'),12);
+            await throttle('reset-ip:'+clientAddress(request,env),12);
             passwordCheck(body.password);
             const reset = await one('SELECT * FROM password_resets WHERE id=? AND used_at IS NULL AND expires_at>?', await hash(String(body.token || '')), now());
             if (!reset)
@@ -305,6 +308,7 @@ async function handle(request: Request) {
             return json({ ok: true });
         }
         const p = await auth(request);
+        if(p.demo&&!demoEnabled(env)&&action!=='auth/logout'){const response=json({error:'Entre com sua conta oficial para continuar.'},401);response.headers.set('Set-Cookie','church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure');return response;}
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
         if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
         const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS});
