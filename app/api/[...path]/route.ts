@@ -8,12 +8,17 @@ import {memberBoot} from '../../member-boot';
 import {ensureExperienceDemo} from '../../experience-demo';
 import {experienceApi} from '../../experience-api';
 import { env } from 'cloudflare:workers';
+import {dataProtection} from '../../data-protection';
+import {passwordHash,verifyPassword} from '../../auth-security';
 import {DEMO_CHURCH,DEMO_EMAIL,DEMO_HASH,ensureDemo} from '../../demo';
 import { specialFields, specialRequired, specialRefs, specialKind, validLink } from '../../specialized-config';
 export const dynamic = 'force-dynamic';
 type Row = Record<string, any>;
 const now = () => new Date().toISOString(), uuid = () => crypto.randomUUID();
-const db = () => env.DB!;
+let protectionConfig:string|undefined,protectionInstance:ReturnType<typeof dataProtection>|undefined;
+const protection = () => {if(!protectionInstance||protectionConfig!==env.DATA_ENCRYPTION_KEYS){protectionConfig=env.DATA_ENCRYPTION_KEYS;protectionInstance=dataProtection(protectionConfig);}return protectionInstance;};
+const db = () => protection().database(env.DB!) as unknown as D1Database;
+const bucket = () => protection().bucket(env.BUCKET);
 async function all(sql: string, ...args: any[]): Promise<Row[]> { return (await db().prepare(sql).bind(...args).all()).results as Row[]; }
 async function one(sql: string, ...args: any[]) { return (await all(sql, ...args))[0]; }
 const stmt = (sql: string, ...args: any[]) => db().prepare(sql).bind(...args);
@@ -21,12 +26,22 @@ function fail(message: string, status = 400): never { throw Object.assign(new Er
 const json = (data: any, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' } });
 const safe = (p: Row) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'password_hash'));
 async function hash(v: string) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), b => b.toString(16).padStart(2, '0')).join(''); }
-async function password(v: string, salt = uuid()) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(v), 'PBKDF2', false, ['deriveBits']); const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, k, 256); return salt + ':' + Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join(''); }
+const password = (v:string) => passwordHash(v,env.AUTH_PEPPER);
 function passwordCheck(v: any) {
     if (typeof v !== 'string' || v.length < 12 || v.length > 128)
         fail('A senha deve ter entre 12 e 128 caracteres.');
 }
 async function session(p: Row, request: Request) { const token = uuid() + uuid(); await stmt('INSERT INTO sessions (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, p.id, new Date(Date.now() + 43200000).toISOString(), now()).run(); const res = json({ user: safe(p) }); res.headers.set('Set-Cookie', `church_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`); return res; }
+async function throttle(key:string,limit:number){
+ const id=await hash('security:'+key),at=Date.now();
+ await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END',id,at+900000,at,at,at+900000).run();
+ const record=await one('SELECT attempts FROM auth_attempts WHERE id=?',id);if(record.attempts>limit)fail('Muitas tentativas. Aguarde 15 minutos.',429);return id;
+}
+async function requestBody(request:Request,limit:number){
+ const reader=request.body?.getReader();if(!reader)return '';
+ const chunks:Uint8Array[]=[];let length=0;try{while(true){const chunk=await reader.read();if(chunk.done)break;length+=chunk.value.byteLength;if(length>limit){await reader.cancel();fail('Formulário muito grande.',413);}chunks.push(chunk.value);}}finally{reader.releaseLock();}
+ const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return new TextDecoder().decode(bytes);
+}
 async function auth(request: Request) {
     const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1];
     if (!token)
@@ -215,7 +230,7 @@ async function handle(request: Request) {
         const bodyLimit = uploadRequest ? 12000000 : 2000000;
         if (request.method !== 'GET') {
             const origin = request.headers.get('origin');
-            if (origin && origin !== new URL(request.url).origin)
+            if (request.headers.get('sec-fetch-site')==='cross-site'||(origin && origin !== new URL(request.url).origin))
                 fail('Origem inválida.', 403);
             if (!request.headers.get('content-type')?.includes('application/json'))
                 fail('Use JSON.', 415);
@@ -225,18 +240,19 @@ async function handle(request: Request) {
         }
         let body: Row = {};
         if (!['GET', 'HEAD'].includes(request.method)) {
-            const raw = await request.text();
+            const raw = await requestBody(request,bodyLimit);
             if (raw.length > bodyLimit)
                 fail('Formulário muito grande.', 413);
             try {
                 body = JSON.parse(raw);
+                if(!body||typeof body!=='object'||Array.isArray(body))fail('Envie um objeto JSON.');
             }
             catch {
                 fail('JSON inválido.');
             }
         }
         if (action === 'auth/status')
-            return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:true });
+            return json({ configured: !!await one("SELECT id FROM churches WHERE id='church' LIMIT 1"),demo_available:true,data_protection:{enabled:protection().configured(),migration:(await one("SELECT status FROM security_tasks WHERE name='storage-encryption-v1'"))?.status||'pending'} });
         if (action === 'auth/setup' && request.method === 'POST') {
             if (await one("SELECT id FROM churches WHERE id='church' LIMIT 1"))
                 fail('A igreja já foi configurada.', 409);
@@ -261,37 +277,37 @@ async function handle(request: Request) {
         }
         if (action === 'auth/login' && request.method === 'POST') {
             const email = String(body.email || '').trim().toLowerCase();
-            const key = await hash('login:' + email + ':' + (request.headers.get('cf-connecting-ip') || 'local'));
-            const attempt = await one('SELECT * FROM auth_attempts WHERE id=?', key);
-            if (attempt && attempt.until > Date.now() && attempt.attempts >= 8)
-                fail('Muitas tentativas. Aguarde 15 minutos.', 429);
-            await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END', key, Date.now() + 900000, Date.now(), Date.now(), Date.now() + 900000).run();
-            if(email===DEMO_EMAIL){if(await password(String(body.password||'').slice(0,128),DEMO_HASH.split(':')[0])!==DEMO_HASH)fail('E-mail ou senha inválidos.',401);await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());}
+            if(email.length>254||typeof body.password!=='string'||body.password.length>128)fail('E-mail ou senha inválidos.',401);
+            const ip=request.headers.get('cf-connecting-ip')||'local';await throttle('login-ip:'+ip,120);
+            const key=await throttle('login-account:'+email,8);
+            if(email===DEMO_EMAIL){if(!await verifyPassword(body.password,DEMO_HASH))fail('E-mail ou senha inválidos.',401);await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());}
             const p = await one('SELECT * FROM profiles WHERE email=? AND status=? AND deleted_at IS NULL', email, 'Ativo');
             const expected = p?.password_hash || ('dummy:0');
-            const actual = await password(String(body.password || '').slice(0, 128), expected.split(':')[0]);
-            if (!p || actual !== expected)
+            const valid = await verifyPassword(body.password,expected,env.AUTH_PEPPER);
+            if (!p || !valid)
                 fail('E-mail ou senha inválidos.', 401);
+            if(p.church_id!==DEMO_CHURCH&&!p.password_hash.startsWith('v2:')){p.password_hash=await password(body.password);await stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=? AND password_hash=?',p.password_hash,now(),p.id,expected).run();}
             await stmt('DELETE FROM auth_attempts WHERE id=?', key).run();
             return session(p, request);
         }
         if(action==='auth/demo'&&request.method==='POST'){
-            const key=await hash('demo:'+(request.headers.get('cf-connecting-ip')||'local'));const attempt=await one('SELECT * FROM auth_attempts WHERE id=?',key);if(attempt&&attempt.until>Date.now()&&attempt.attempts>=30)fail('Muitos acessos de demonstração. Aguarde 15 minutos.',429);
-            await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END',key,Date.now()+900000,Date.now(),Date.now(),Date.now()+900000).run();
+            await throttle('demo-ip:'+(request.headers.get('cf-connecting-ip')||'local'),30);
             await ensureDemo(db());await ensureExperienceDemo(db());await ensureFaithDemo(db());await ensureAdminDemo(db());const visitor=await one('SELECT * FROM profiles WHERE id=? AND church_id=? AND status=? AND deleted_at IS NULL','demo-visitor',DEMO_CHURCH,'Ativo');if(!visitor)fail('A demonstração está indisponível.',503);return session(visitor,request);
         }
         if (action === 'auth/reset' && request.method === 'POST') {
+            await throttle('reset-ip:'+(request.headers.get('cf-connecting-ip')||'local'),12);
             passwordCheck(body.password);
             const reset = await one('SELECT * FROM password_resets WHERE id=? AND used_at IS NULL AND expires_at>?', await hash(String(body.token || '')), now());
             if (!reset)
                 fail('Código inválido ou expirado. Solicite outro ao administrador.');
-            await db().batch([stmt('UPDATE password_resets SET used_at=? WHERE id=?', now(), reset.id), stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=?', await password(body.password), now(), reset.profile_id), stmt('DELETE FROM sessions WHERE profile_id=?', reset.profile_id)]);
+            const result=await db().batch([stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM password_resets WHERE id=? AND used_at IS NULL AND expires_at>?)',await password(body.password),now(),reset.profile_id,reset.id,now()),stmt('DELETE FROM sessions WHERE profile_id=? AND EXISTS (SELECT 1 FROM password_resets WHERE id=? AND used_at IS NULL)',reset.profile_id,reset.id),stmt('UPDATE password_resets SET used_at=? WHERE id=? AND used_at IS NULL',now(),reset.id)]);
+            if(!result[0].meta.changes)fail('Código inválido ou expirado. Solicite outro ao administrador.');
             return json({ ok: true });
         }
         const p = await auth(request);
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
         if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
-        const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:env.BUCKET,mtls:(env as any).FISCAL_MTLS});
+        const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS});
         if(administrative)return administrative;
         const faith = await faithApi({path,request,body,p,all,one,stmt,db,fail,json,audit,manages});
         if(faith)return faith;
@@ -306,8 +322,9 @@ async function handle(request: Request) {
             return r;
         }
         if (action === 'auth/password' && request.method === 'POST') {
+            await throttle('password-profile:'+p.id,8);
             passwordCheck(body.password);
-            if (await password(String(body.current || ''), p.password_hash.split(':')[0]) !== p.password_hash)
+            if (!await verifyPassword(String(body.current||'').slice(0,128),p.password_hash,env.AUTH_PEPPER))
                 fail('Senha atual incorreta.');
             await db().batch([stmt('UPDATE profiles SET password_hash=?,updated_at=? WHERE id=?', await password(body.password), now(), p.id), stmt('DELETE FROM sessions WHERE profile_id=?', p.id), audit(p, 'Senha alterada', 'profiles', p.id, {})]);
             return session(p, request);
@@ -317,7 +334,7 @@ async function handle(request: Request) {
                 fail('Acesso restrito.', 403);
             const target = await ownRow(p, 'profiles', body.profile_id);
             const token = uuid() + uuid();
-            await db().batch([stmt('INSERT INTO password_resets (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, target.id, new Date(Date.now() + 1800000).toISOString(), now()), audit(p, 'Código de recuperação gerado', 'profiles', target.id, {})]);
+            await db().batch([stmt('UPDATE password_resets SET used_at=? WHERE church_id=? AND profile_id=? AND used_at IS NULL',now(),p.church_id,target.id),stmt('INSERT INTO password_resets (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, target.id, new Date(Date.now() + 1800000).toISOString(), now()), audit(p, 'Código de recuperação gerado', 'profiles', target.id, {})]);
             return json({ token, expires: '30 minutos' });
         }
         if (action === 'notifications/read' && request.method === 'POST') {
@@ -337,7 +354,7 @@ async function handle(request: Request) {
             await readAccess(p, 'library_materials', material);
             if (!env.BUCKET || !material.file_key)
                 fail('Arquivo não encontrado.', 404);
-            const object = await env.BUCKET.get(material.file_key);
+            const object = await bucket()!.get(material.file_key);
             if (!object)
                 fail('Arquivo não encontrado.', 404);
             return new Response(object.body, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(material.file_name), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -356,7 +373,7 @@ async function handle(request: Request) {
             if (bytes.length > 8388608)
                 fail('O limite por arquivo é de 8 MB.', 413);
             const key = p.church_id + '/' + material.id + '/' + uuid();
-            await env.BUCKET.put(key, bytes);
+            await bucket()!.put(key, bytes);
             try {
                 await db().batch([stmt('UPDATE library_materials SET file_key=?,file_name=?,file_type=?,file_size=?,updated_at=? WHERE id=? AND church_id=?', key, fileName, String(body.type || 'application/octet-stream').slice(0, 120), bytes.length, now(), material.id, p.church_id), audit(p, 'Arquivo anexado', 'library_materials', material.id, { name: fileName, size: bytes.length })]);
             }
@@ -657,7 +674,7 @@ async function handle(request: Request) {
             return json({ error: 'Este registro já existe. Edite o cadastro existente.' }, 409);
         if (/FOREIGN KEY/.test(error.message))
             return json({ error: 'O registro possui vínculos inválidos.' }, 400);
-        console.error('CHURCH API', error.message);
+        console.error('CHURCH API: internal operation failed');
         return json({ error: 'Não foi possível concluir. Tente novamente ou contate o administrador.' }, 500);
     }
 }

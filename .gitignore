@@ -30,6 +30,16 @@ yarn-error.log*
 .env*
 .dev.vars*
 *.pem
+*.pfx
+*.p12
+*.key
+*.keystore
+*.sqlite
+*.sqlite3
+*.db
+*.sql.gz
+*.bak
+*.dpapi
 
 # Checkout-local tool state
 /.wrangler/

@@ -1,4 +1,5 @@
 import {testAdministrative} from './test-administrative.mjs';
+import {testSecurity} from './test-security.mjs';
 import {testDailyChoice} from './test-daily-choice.mjs';
 import {testDevotionals} from './test-devotionals.mjs';
 import {testFaith} from './test-faith.mjs';
@@ -7,12 +8,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { build } from 'esbuild';
 import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 mkdirSync('.sites-runtime',{recursive:true});
 await build({entryPoints:[new URL('../app/api/[...path]/route.ts',import.meta.url).pathname.replace(/^\/(\w:)/,'$1')],outfile:'.sites-runtime/api-test.mjs',bundle:true,platform:'node',format:'esm',plugins:[{name:'test-db',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const env=globalThis.__churchTestEnv;'}));}}]});
 const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');for(const file of readdirSync('drizzle').filter(x=>x.endsWith('.sql')))db.exec(readFileSync('drizzle/'+file,'utf8').replaceAll('--> statement-breakpoint',''));
 class Prepared { constructor(sql,args=[]){this.sql=sql;this.args=args;}bind(...args){return new Prepared(this.sql,args);}async all(){return {results:db.prepare(this.sql).all(...this.args)};}async first(){return db.prepare(this.sql).get(...this.args)||null;}async run(){const result=db.prepare(this.sql).run(...this.args);return {...result,meta:{changes:Number(result.changes)}};} }
 let dbQueue=Promise.resolve();
 globalThis.__churchTestEnv={DB:{prepare:sql=>new Prepared(sql),batch(queries){const run=dbQueue.then(async()=>{db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await q.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}});dbQueue=run.catch(()=>{});return run;}}};
+globalThis.__churchTestEnv.DATA_ENCRYPTION_KEYS=JSON.stringify({active:'test',keys:{test:randomBytes(32).toString('base64')}});
+globalThis.__churchTestEnv.AUTH_PEPPER=randomBytes(32).toString('hex');
 const route=await import('../.sites-runtime/api-test.mjs');let checks=0;
 async function call(path,method='GET',body,cookie,expected=200,extra={}) {const req=new Request('https://church.test/api/'+path,{method,headers:{...(method==='GET'?{}:{'Content-Type':'application/json',origin:'https://church.test'}),...(cookie?{cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});const res=await route[method](req);const data=await res.json();assert.equal(res.status,expected,path+': '+JSON.stringify(data));checks++;return {...data,cookie:res.headers.get('set-cookie')?.split(';')[0]};}
 await call('boot','GET',undefined,null,401);await call('auth/setup','POST',{church_name:'TESTE ISOLADO',name:'Admin de teste',email:'admin@example.test',password:'Senha-de-teste-123!'},null,403);
@@ -168,5 +172,6 @@ const faithChecks=await testFaith({call,assert,ac,nl,pc,member,m2,louvor,midia,c
 const devotionalChecks=await testDevotionals({call,assert,ac,nl,pc,changed,db});checks+=devotionalChecks;
 const dailyChoiceChecks=await testDailyChoice({call,assert,ac,nl,pc,vc,changed,mediaCookie,m2,midia,member,db});checks+=dailyChoiceChecks;
 const administrativeChecks=await testAdministrative({call,assert,ac,nl,pc,changed,mediaCookie,member,m2,m3,louvor,midia,db,route});checks+=administrativeChecks;
+checks+=await testSecurity({call,assert,ac,changed,db,route,member,files});
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 

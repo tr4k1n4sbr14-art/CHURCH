@@ -1,0 +1,7 @@
+const encoder=new TextEncoder();
+const hex=(value:ArrayBuffer)=>Array.from(new Uint8Array(value),b=>b.toString(16).padStart(2,'0')).join('');
+export function constantTimeEqual(a:string,b:string){let difference=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)difference|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return difference===0;}
+async function derive(value:string,salt:string){const key=await crypto.subtle.importKey('raw',encoder.encode(value),'PBKDF2',false,['deriveBits']);return crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:100000,hash:'SHA-256'},key,256);}
+async function peppered(bits:ArrayBuffer,pepper?:string){if(!pepper||pepper.length<40)throw Object.assign(new Error('Proteção de autenticação indisponível.'),{status:503});const key=await crypto.subtle.importKey('raw',encoder.encode(pepper),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',key,bits));}
+export async function passwordHash(value:string,pepper?:string){const salt=crypto.randomUUID();return 'v2:'+salt+':'+await peppered(await derive(value,salt),pepper);}
+export async function verifyPassword(value:string,expected:string,pepper?:string){const modern=expected.startsWith('v2:'),parts=expected.split(':'),salt=modern?parts[1]:parts[0];const bits=await derive(value,salt||'invalid-account');const actual=modern?'v2:'+salt+':'+await peppered(bits,pepper):(salt||'invalid-account')+':'+hex(bits);return constantTimeEqual(actual,expected);}

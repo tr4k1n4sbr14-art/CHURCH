@@ -1,6 +1,10 @@
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
+import {dataProtection} from '../app/data-protection';
+import {secureResponse} from '../app/security-headers';
+
+let migrating=false,lastMigration=0;
 
 const worker = {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -23,7 +27,11 @@ const worker = {
         },
       };
     }
-    return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    if(new URL(request.url).pathname.startsWith('/api/')&&env.DATA_ENCRYPTION_KEYS&&env.DB&&!migrating&&Date.now()-lastMigration>10000){
+      migrating=true;lastMigration=Date.now();
+      ctx.waitUntil((async()=>{try{const protection=dataProtection(env.DATA_ENCRYPTION_KEYS);for(let i=0;i<5;i++){const result=await protection.migrate(env.DB,env.BUCKET,8);if(result.completed)break;}}catch{console.error('CHURCH SECURITY: migration pending');}finally{migrating=false;}})());
+    }
+    return runWithConnectorBinding(binding, async () => secureResponse(await handler.fetch(request, env, ctx),request));
   },
 };
 
