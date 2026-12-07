@@ -44,7 +44,7 @@ export async function registerMember(ctx:any){
  const p={id:crypto.randomUUID(),church_id:'church',member_id:memberId,name,email,role:'Membro',permissions:'{}',status:'Ativo',password_hash:await password(body.password),created_at:at,updated_at:at};
  await db().batch([
   stmt('INSERT INTO members (id,church_id,name,email,status,joined_at,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',memberId,'church',name,matching?null:email,'Ativo',at.slice(0,10),'Autocadastro público. Conferir identidade antes de vincular a registros existentes.',at,at),
-  stmt('INSERT INTO profiles (id,church_id,member_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',p.id,'church',memberId,name,email,'Membro','{}','Ativo',p.password_hash,at,at),
+  stmt('INSERT INTO profiles (install_guide_seen_at,id,church_id,member_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)','',p.id,'church',memberId,name,email,'Membro','{}','Ativo',p.password_hash,at,at),
   audit(p,'Conta de membro criada na comunidade','profiles',p.id,{self_registration:true})
  ]);
  return session(p,request);

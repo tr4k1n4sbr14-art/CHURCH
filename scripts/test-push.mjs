@@ -11,6 +11,12 @@ export async function testPush({call,assert:base,ac,db,route}){
   let relayStatus=201,received=[];
   globalThis.fetch=async(url,options)=>{assert.equal(url,env.PUSH_RELAY_URL);relayAuth(options.body,Object.fromEntries(new Headers(options.headers)),env.PUSH_RELAY_SECRET);const body=JSON.parse(options.body);received.push(...body.deliveries);return Response.json({results:body.deliveries.map(d=>({id:d.id,status:relayStatus}))});};
   const person=await call('auth/register','POST',{name:'Pessoa push piloto',email:'push-person@example.test',password:'Senha-push-piloto-123!'}),cookie=person.cookie;await settle();
+  await call('push/installation-guide','POST',{},undefined,401);
+  assert.equal((await call('push/installation-guide','POST',{},cookie)).show,true);
+  assert.equal((await call('push/installation-guide','POST',{},cookie)).show,false);
+  const reentry=await call('auth/login','POST',{email:'push-person@example.test',password:'Senha-push-piloto-123!'});
+  assert.equal((await call('push/installation-guide','POST',{},reentry.cookie)).show,false);
+  assert.equal((await call('push/installation-guide','POST',{},ac)).show,false);
   await call('push/status','GET',undefined,undefined,401);
   const status=await call('push/status','GET',undefined,cookie);assert.equal(status.configured,true);assert.equal(status.public_key,vapid.publicKey);assert.ok(!JSON.stringify(status).includes(env.PUSH_RELAY_SECRET));
   await call('push/subscriptions','POST',{subscription:{...subscription,endpoint:'https://127.0.0.1/private'}},cookie,400);await call('push/subscriptions','POST',{subscription:{...subscription,keys:{p256dh:'bad',auth:'bad'}}},cookie,400);

@@ -1,0 +1,1 @@
+ALTER TABLE `profiles` ADD `install_guide_seen_at` text DEFAULT 'legacy' NOT NULL;

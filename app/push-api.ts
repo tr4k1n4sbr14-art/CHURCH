@@ -61,6 +61,7 @@ export async function pushApi(ctx:any):Promise<Response|null>{
  const {path,p,request,body,env,all,one,stmt,db,json,hash,throttle}=ctx;if(path[0]!=='push')return null;
  if(p.demo||p.church_id!=='church')fail('Use uma conta oficial para ativar notificações.',403);
  const kind=path[1],at=new Date().toISOString();
+ if(kind==='installation-guide'&&request.method==='POST'){const result=await stmt("UPDATE profiles SET install_guide_seen_at=? WHERE id=? AND church_id=? AND install_guide_seen_at=''",at,p.id,p.church_id).run();return json({show:result.meta.changes===1});}
  if(kind==='status'&&request.method==='GET')return json({configured:relayConfigured(env),public_key:env.PUSH_VAPID_PUBLIC_KEY||'',devices:(await all('SELECT id,label,created_at,updated_at FROM push_subscriptions WHERE church_id=? AND profile_id=? AND active=1',p.church_id,p.id))});
  if(kind==='current'&&request.method==='POST'){const id=await hash(String(body.endpoint||''));return json({active:!!await one('SELECT id FROM push_subscriptions WHERE id=? AND church_id=? AND profile_id=? AND active=1',id,p.church_id,p.id)});}
  if(!['subscriptions','test'].includes(kind))fail('Rota não encontrada.',404);
