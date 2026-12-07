@@ -1,0 +1,9 @@
+'use client';
+import {adminPermissionKeys} from './admin-model';
+type Row=Record<string,any>;
+const presets:Record<string,string[]>={Tesouraria:['admin_treasury'],Contabilidade:['admin_accounting'],Compras:['admin_purchasing'],Aprovações:['admin_approvals'],Patrimônio:['admin_assets'],Manutenção:['admin_maintenance'],'Sem acesso administrativo':[]};
+export function PermissionSummary({values,apply}:{values:Row,apply:(v:Row)=>void}){
+ const full=['Administrador','Pastor'].includes(values.role);
+ const selected=Object.entries(presets).filter(([name,keys])=>keys.length&&keys.every(k=>values[k])).map(([name])=>name);
+ return <section className="permission-summary"><h3>Confira o acesso antes de salvar</h3><p><b>{values.role||'Membro'}</b> · {full?'Acesso administrativo completo à igreja.':'Acesso limitado ao perfil e às permissões selecionadas.'}</p>{!full&&<><label>Modelo de permissões<select defaultValue="" onChange={e=>{const keys=presets[e.target.value];if(keys)apply(Object.fromEntries(adminPermissionKeys.map(k=>[k,keys.includes(k)])));}}><option value="" disabled>Aplicar um modelo</option>{Object.keys(presets).map(k=><option key={k}>{k}</option>)}</select></label><p>{selected.length?'Administrativo: '+selected.join(', '):'Sem acesso a dados financeiros ou fiscais.'}</p></>}<ul>{full?<><li>Consultar, cadastrar e alterar a administração da igreja.</li><li>Aprovar compras e consultar ou exportar documentos administrativos.</li></>:values.role==='Membro'?<li>Consultar comunidade, cultos, eventos e formação; manter o próprio devocional.</li>:<li>Consultar o próprio ministério; a gestão depende do cargo, ministério vinculado e das autorizações abaixo.</li>}<li>Dados infantis exigem autorização específica; anotações devocionais permanecem pessoais.</li></ul>{full&&<label className="checkbox-label"><input type="checkbox" required/>Confirmo a concessão de acesso administrativo completo a esta pessoa.</label>}</section>;
+}

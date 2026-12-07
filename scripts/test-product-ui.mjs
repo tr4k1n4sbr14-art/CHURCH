@@ -1,0 +1,16 @@
+import {build} from 'esbuild';
+import {mkdirSync} from 'node:fs';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import assert from 'node:assert/strict';
+mkdirSync('.sites-runtime',{recursive:true});
+await build({stdin:{contents:"export {MemberWelcome} from './app/faith-workspace'; export {PermissionSummary} from './app/permission-summary'; export {ChildrenReception} from './app/ministry-improvements'; export {AdminPending} from './app/admin-improvements'; export {PersonalAgenda} from './app/product-experience';",resolveDir:process.cwd(),loader:'tsx'},outfile:'.sites-runtime/product-ui-test.mjs',bundle:true,packages:'external',platform:'node',format:'esm',jsx:'automatic'});
+const ui=await import('../.sites-runtime/product-ui-test.mjs');
+const noop=()=>{},event={id:'event',title:'Próximo culto do piloto',start_at:'2030-01-10T19:00:00Z',location:'Templo'},data={user:{id:'person',name:'Pessoa piloto',role:'Membro'},events:[event],schedules:[],schedule_assignments:[],ministries:[],meetings:[]};
+let html=renderToStaticMarkup(createElement(ui.MemberWelcome,{data,open:noop,go:noop}));assert.ok(html.indexOf(event.title)<html.indexOf('Bíblia diária e devocional'));assert.ok(!html.includes('Contas a pagar'));
+html=renderToStaticMarkup(createElement(ui.PermissionSummary,{values:{role:'Membro'},apply:noop}));assert.ok(html.includes('Sem acesso a dados financeiros'));assert.ok(!html.includes('checkbox'));
+html=renderToStaticMarkup(createElement(ui.PermissionSummary,{values:{role:'Administrador'},apply:noop}));assert.match(html,/type="checkbox" required/);assert.ok(html.includes('acesso administrativo completo'));
+html=renderToStaticMarkup(createElement(ui.ChildrenReception,{rows:[{id:'visit',enrollment_id:'child',schedule_id:'s',checked_in_at:'2030-01-10T18:00:00Z'},{id:'old',enrollment_id:'other',schedule_id:'s',checked_in_at:'2030-01-10T18:00:00Z',checked_out_at:'2030-01-10T19:00:00Z'}],data:{schedules:[],ministries:[],children_enrollments:[{id:'child',name:'Criança fictícia'}]},actions:{open:noop,create:noop},manage:true}));assert.ok(html.includes('Presentes agora: 1'));assert.ok(html.includes('Criança fictícia'));assert.ok(html.includes('responsável autorizado'));
+html=renderToStaticMarkup(createElement(ui.AdminPending,{data:{today:'2030-01-10',month:'2030-01',payables:[{id:'bill',title:'Conta fictícia vencida',due_date:'2030-01-09',remaining_cents:100}],transactions:[],documents:[]},open:noop}));assert.ok(html.includes('Conta fictícia vencida'));assert.ok(html.includes('Abrir'));
+html=renderToStaticMarkup(createElement(ui.PersonalAgenda,{data,open:noop}));assert.ok(html.includes(event.title));assert.ok(html.includes('Só meus compromissos'));
+console.log('PASSOU: 13 verificações de renderização das novas telas.');

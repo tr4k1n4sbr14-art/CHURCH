@@ -1,0 +1,2 @@
+ALTER TABLE `schedule_assignments` ADD `replaces_id` text DEFAULT '' NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX `assignment_replacement_unique` ON `schedule_assignments` (`church_id`,`replaces_id`) WHERE replaces_id!='' AND deleted_at IS NULL;

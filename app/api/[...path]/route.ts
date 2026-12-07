@@ -1,3 +1,4 @@
+import {productApi} from '../../product-api';
 import {administrativeReminders} from '../../admin-reminders';
 import {ensureAdminDemo} from '../../admin-demo';
 import {adminApi} from '../../admin-api';
@@ -122,7 +123,7 @@ async function accessible(p: Row, t: string, r: Row, write = false) {
     scope(p, m);
 }
 async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', filter==='1=1'?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id) VALUES (?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null)); }
-async function readAccess(p: Row, t: string, r: Row) { if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);} if (t.startsWith('children_') && !canChildren(p))
+async function readAccess(p: Row, t: string, r: Row) { if(t==='events'&&!r.ministry_id)return; if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);} if (t.startsWith('children_') && !canChildren(p))
     fail('Acesso infantil restrito.', 403); const m = await ministryOf(p, t, r); if (!globalRead(p)) {
     const allowed = p.role === 'Integrante' ? !!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, p.member_id || '', m) : p.ministry_id === m;
     if (!allowed)
@@ -311,7 +312,8 @@ async function handle(request: Request) {
         const p = await auth(request);
         if(p.demo&&!demoEnabled(env)&&action!=='auth/logout'){const response=json({error:'Entre com sua conta oficial para continuar.'},401);response.headers.set('Set-Cookie','church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure');return response;}
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
-        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        const product=await productApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,memberIn,audit});if(product)return product;
         const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS});
         if(administrative)return administrative;
         const faith = await faithApi({path,request,body,p,all,one,stmt,db,fail,json,audit,manages});
@@ -460,7 +462,7 @@ async function handle(request: Request) {
             }
             if (vals.email === '')
                 vals.email = null;
-            for (const k of ['start_at', 'end_at', 'birth_date', 'joined_at', 'deadline', 'arrival_at', 'rehearsal_at'])
+            for (const k of ['start_at', 'end_at', 'birth_date', 'joined_at', 'deadline', 'arrival_at', 'rehearsal_at', 'walkthrough_at'])
                 if (merged[k] && !Number.isFinite(Date.parse(merged[k])))
                     fail('Data inválida.');
             if (merged.end_at && merged.end_at <= merged.start_at)
@@ -664,12 +666,21 @@ async function handle(request: Request) {
             if (t === 'absence_requests')
                 ops.push(...await notify(p, old ? 'Solicitação de ausência analisada' : 'Nova solicitação de ausência', vals.status || 'Pendente', old ? 'member_id=?' : 'role=? OR ministry_id=?', old ? [merged.member_id] : ['Administrador', mid]));
         }
+        if(t==='schedule_songs'){
+            const originalSchedule=await ownRow(p,'schedules',merged.schedule_id);
+            if(originalSchedule.event_id&&originalSchedule.status==='Publicada'){
+                const targets=await all("SELECT s.id,s.ministry_id FROM schedules s JOIN ministries m ON m.id=s.ministry_id AND m.church_id=s.church_id WHERE s.church_id=? AND s.event_id=? AND m.name='Mídia' AND s.status='Publicada' AND s.deleted_at IS NULL",p.church_id,originalSchedule.event_id);
+                const song=await ownRow(p,'music_songs',merged.song_id);
+                for(const target of targets)ops.push(...await notify(p,'Repertório do culto atualizado',song.title+' · '+(request.method==='DELETE'?'removida do repertório':'Tom: '+(merged.musical_key||song.musical_key||'a definir'))+'. Confira as referências antes da projeção.','ministry_id=? OR member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)',[target.ministry_id,target.id],{schedule_id:target.id}));
+            }
+        }
         await db().batch(ops);
         return json({ ok: true, id: rid });
     }
     catch (error: any) {
         if (error.status)
             return json({ error: error.message }, error.status);
+        if(/CHURCH_LINK_CONFLICT/.test(error.message))return json({error:'Este integrante foi vinculado a outra conta. Atualize os dados e confira a duplicidade.'},409);
         if(/ADMIN_STALE_CLOSING/.test(error.message))return json({error:'As movimentações mudaram durante o fechamento. Atualize os dados e tente novamente.'},409);
         if(/ADMIN_CLOSED_PERIOD/.test(error.message))return json({error:'Este mês está fechado.'},409);
         if(/ADMIN_OVERPAYMENT/.test(error.message))return json({error:'O valor excede o saldo da conta a pagar.'},409);

@@ -8,6 +8,7 @@ import "./experience.css";
 import "./faith.css";
 import "./devotional.css";
 import "./admin.css";
+import "./product.css";
 
 export const metadata: Metadata = {
   title: "FAMILIA IGREJA · Gestão ministerial",
