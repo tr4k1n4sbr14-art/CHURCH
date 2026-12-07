@@ -2,6 +2,7 @@
 type Row = Record<string, any>;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const encryptedFields: Record<string, string[]> = {
+ whatsapp_settings:['settings'],whatsapp_events:['payload'],
  church_link_requests: ['message','response'], service_templates: ['config'],
  members: ['phone','photo','notes'],
  children_enrollments: ['name','birth_date','notes'],

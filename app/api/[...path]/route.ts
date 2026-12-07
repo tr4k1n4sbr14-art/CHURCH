@@ -1,3 +1,4 @@
+import {whatsappWebhook,whatsappSettingsApi} from '../../whatsapp-webhook';
 import {productApi} from '../../product-api';
 import {administrativeReminders} from '../../admin-reminders';
 import {ensureAdminDemo} from '../../admin-demo';
@@ -228,6 +229,7 @@ async function boot(p: Row) {
 async function handle(request: Request) {
     try {
         const path = new URL(request.url).pathname.replace(/^\/api\//, '').split('/'), action = path.join('/');
+        if(action==='whatsapp/webhook')return await whatsappWebhook(request,{env,one,stmt,db,requestBody});
         const uploadRequest = (path[0] === 'library_materials' && path[2] === 'file') || (path[0]==='administrative'&&path[1]==='documents'&&request.method==='POST');
         const bodyLimit = uploadRequest ? 12000000 : 2000000;
         if (request.method !== 'GET') {
@@ -313,6 +315,7 @@ async function handle(request: Request) {
         if(p.demo&&!demoEnabled(env)&&action!=='auth/logout'){const response=json({error:'Entre com sua conta oficial para continuar.'},401);response.headers.set('Set-Cookie','church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure');return response;}
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
         if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        const whatsapp=await whatsappSettingsApi({path,request,body,p,one,all,stmt,db,json,audit,env,verifyAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttle});if(whatsapp)return whatsapp;
         const product=await productApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,memberIn,audit});if(product)return product;
         const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS,fiscalEnv:env,verifyFiscalAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttleFiscal:throttle});
         if(administrative)return administrative;

@@ -1,3 +1,4 @@
+import {testWhatsApp} from './test-whatsapp.mjs';
 import {testFiscalCertificate} from './test-fiscal-certificate.mjs';
 import {testProduct} from './test-product.mjs';
 import {testAdministrative} from './test-administrative.mjs';
@@ -179,5 +180,6 @@ const securityChecks=await testSecurity({call,assert,ac,changed,db,route,member,
 const officialChecks=await testOfficial({call,assert,ac,db});checks+=officialChecks;
 const productChecks=await testProduct({call,assert,ac,db});checks+=productChecks;
 const certificateChecks=await testFiscalCertificate({call,assert,ac,db,files});checks+=certificateChecks;
+const whatsappChecks=await testWhatsApp({call,assert,ac,db,route});checks+=whatsappChecks;
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 
