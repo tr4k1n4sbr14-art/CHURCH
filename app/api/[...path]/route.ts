@@ -314,7 +314,7 @@ async function handle(request: Request) {
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
         if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
         const product=await productApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,memberIn,audit});if(product)return product;
-        const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS});
+        const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS,fiscalEnv:env,verifyFiscalAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttleFiscal:throttle});
         if(administrative)return administrative;
         const faith = await faithApi({path,request,body,p,all,one,stmt,db,fail,json,audit,manages});
         if(faith)return faith;

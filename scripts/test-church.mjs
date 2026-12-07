@@ -1,3 +1,4 @@
+import {testFiscalCertificate} from './test-fiscal-certificate.mjs';
 import {testProduct} from './test-product.mjs';
 import {testAdministrative} from './test-administrative.mjs';
 import {testSecurity} from './test-security.mjs';
@@ -177,5 +178,6 @@ const administrativeChecks=await testAdministrative({call,assert,ac,nl,pc,change
 const securityChecks=await testSecurity({call,assert,ac,changed,db,route,member,files});checks+=securityChecks;
 const officialChecks=await testOfficial({call,assert,ac,db});checks+=officialChecks;
 const productChecks=await testProduct({call,assert,ac,db});checks+=productChecks;
+const certificateChecks=await testFiscalCertificate({call,assert,ac,db,files});checks+=certificateChecks;
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 

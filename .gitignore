@@ -58,3 +58,6 @@ yarn-error.log*
 
 # Local PDF analysis and previews
 /tmp/
+
+.vercel
+.env*

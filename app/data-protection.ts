@@ -14,6 +14,7 @@ export const encryptedFields: Record<string, string[]> = {
  admin_quotes: ['supplier','notes'], admin_assets: ['name','serial','location','notes','retired_reason'],
  admin_loans: ['purpose'], admin_maintenance: ['description','location','resolution'],
  admin_movements: ['details'], admin_documents: ['name'], admin_fiscal_settings: ['settings'],
+ admin_fiscal_certificates: ['metadata','last_status'],
  admin_fiscal_drafts: ['recipient_name','recipient_document','description'],
 };
 const prefix = 'ifenc:v1:';

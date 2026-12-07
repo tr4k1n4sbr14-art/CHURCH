@@ -1,11 +1,13 @@
+import {fiscalTransport,fiscalCertificateApi} from './fiscal-certificate';
 import {adminCatalog,adminRights,parseMoney,addMonths,transactionEffect,accountingReport} from './admin-model';
 import {brazilDate} from './bible-plan';
 import {fiscalDefaults,fiscalStatus,validCnpj,transmitOfficialNfe} from './admin-fiscal';
 import {adminCsv,textStream,zipResponse} from './admin-zip';
 type Row=Record<string,any>;
 export async function adminApi(ctx:any):Promise<Response|null>{
- const {path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket,mtls}=ctx;
+ const {path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket,mtls:boundMtls,fiscalEnv={},verifyFiscalAccount,throttleFiscal}=ctx;
  if(path[0]!=='administrative')return null;
+ const mtls=await fiscalTransport({binding:boundMtls,env:fiscalEnv,one,bucket,p});
  const kind=path[1],id=path[2],action=path[3],rights=adminRights(p),at=new Date().toISOString(),today=brazilDate();
  const requireRight=(value:boolean)=>{if(!value)fail('Você não possui permissão para esta área administrativa.',403);};
  const tables=new Set([...Object.keys(adminCatalog),'movements','fiscal_settings']);
@@ -39,6 +41,7 @@ export async function adminApi(ctx:any):Promise<Response|null>{
  const isReceipt=(d:Row)=>/comprovante|pagamento|reembolso/i.test(d.category);
  const targetRead=async(table:string,value:string)=>{if(!adminCatalog[table]||table==='documents')fail('Vínculo de documento inválido.');const r=await get(table,value);requireRight(await canRead(table,r));return r;};
  const fiscalSettings=async()=>({...fiscalDefaults,...JSON.parse((await one('SELECT settings FROM admin_fiscal_settings WHERE church_id=? AND deleted_at IS NULL',p.church_id))?.settings||'{}')});
+ const certificateResponse=await fiscalCertificateApi({kind,action:kind==='fiscal-certificate'?path[2]:action,request,body,p,one,stmt,db,bucket,json,audit,env:fiscalEnv,rights,settings:await fiscalSettings(),saveSettings:async(values:Row)=>{const old=await one('SELECT id FROM admin_fiscal_settings WHERE church_id=? AND deleted_at IS NULL',p.church_id);return old?update('fiscal_settings',old.id,{settings:JSON.stringify(values)}):insert('fiscal_settings',{settings:JSON.stringify(values)}).op;},verifyAccount:verifyFiscalAccount,throttle:throttleFiscal});if(certificateResponse)return certificateResponse;
  const amountPaid=async(payableId:string)=>{const total=await one("SELECT COALESCE(SUM(CASE WHEN reverses_id='' THEN amount_cents ELSE -amount_cents END),0) AS total FROM admin_transactions WHERE church_id=? AND payable_id=? AND kind='Saída' AND deleted_at IS NULL",p.church_id,payableId);return total.total;};
  const enrich=async()=>{const accounts=await rows('accounts'),transactions=await rows('transactions'),payables=await rows('payables'),documents=await rows('documents');for(const a of accounts)a.balance_cents=a.opening_cents+transactions.reduce((sum:number,t:Row)=>sum+transactionEffect(t,a.id),0);for(const bill of payables){bill.paid_cents=transactions.filter((t:Row)=>t.payable_id===bill.id&&t.kind==='Saída').reduce((sum:number,t:Row)=>sum+(t.reverses_id?-1:1)*t.amount_cents,0);bill.remaining_cents=bill.amount_cents-bill.paid_cents;bill.status=bill.remaining_cents===0?'Pago':bill.paid_cents?'Parcial':'Em aberto';}return {accounts,transactions,payables,documents};};
  const selectedMonth=month(new URL(request.url).searchParams.get('month')||today.slice(0,7));

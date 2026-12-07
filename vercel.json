@@ -1,13 +1,62 @@
 {
- "$schema":"https://openapi.vercel.sh/vercel.json",
- "framework":"vite",
- "buildCommand":"npm run build:vercel",
- "installCommand":"npm ci",
- "outputDirectory":"dist-vercel",
- "routes":[
-  {"src":"/(.*)","headers":{"X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin-when-cross-origin","Strict-Transport-Security":"max-age=31536000","Permissions-Policy":"camera=(), microphone=(), geolocation=(), payment=(), usb=()","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com https://*.openai.com"},"continue":true},
-  {"src":"/api/(.*)","dest":"https://church-os-ministerial.tr4k1n4sbr14.chatgpt.site/api/$1","headers":{"Cache-Control":"private, no-store","CDN-Cache-Control":"no-store","Vercel-CDN-Cache-Control":"no-store","x-vercel-enable-rewrite-caching":"0"},"transforms":[{"type":"request.headers","op":"set","target":{"key":"x-church-gateway"},"args":"$CHURCH_GATEWAY_SECRET","env":["CHURCH_GATEWAY_SECRET"]}]},
-  {"handle":"filesystem"},
-  {"src":"/.*","dest":"/index.html","headers":{"Cache-Control":"private, no-store"}}
- ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build:vercel",
+  "installCommand": "npm ci",
+  "outputDirectory": "dist-vercel",
+  "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Strict-Transport-Security": "max-age=31536000",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com https://*.openai.com"
+      },
+      "continue": true
+    },
+    {
+      "src": "/fiscal-connector",
+      "dest": "/api/fiscal-connector"
+    },
+    {
+      "src": "/api/(.*)",
+      "dest": "https://church-os-ministerial.tr4k1n4sbr14.chatgpt.site/api/$1",
+      "headers": {
+        "Cache-Control": "private, no-store",
+        "CDN-Cache-Control": "no-store",
+        "Vercel-CDN-Cache-Control": "no-store",
+        "x-vercel-enable-rewrite-caching": "0"
+      },
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": {
+            "key": "x-church-gateway"
+          },
+          "args": "$CHURCH_GATEWAY_SECRET",
+          "env": [
+            "CHURCH_GATEWAY_SECRET"
+          ]
+        }
+      ]
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/.*",
+      "dest": "/index.html",
+      "headers": {
+        "Cache-Control": "private, no-store"
+      }
+    }
+  ],
+  "functions": {
+    "api/fiscal-connector.js": {
+      "maxDuration": 60
+    }
+  }
 }
