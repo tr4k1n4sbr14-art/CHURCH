@@ -1,3 +1,4 @@
+import {pushApi,pushCron,drainPush} from '../../push-api';
 import {whatsappWebhook,whatsappSettingsApi} from '../../whatsapp-webhook';
 import {productApi} from '../../product-api';
 import {administrativeReminders} from '../../admin-reminders';
@@ -9,7 +10,7 @@ import {faithApi} from '../../faith-api';
 import {memberBoot} from '../../member-boot';
 import {ensureExperienceDemo} from '../../experience-demo';
 import {experienceApi} from '../../experience-api';
-import { env } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
 import {dataProtection} from '../../data-protection';
 import {passwordHash,verifyPassword} from '../../auth-security';
 import {registerMember,activateOwner,activationAvailable,allowedOrigin,demoEnabled,trustedGateway,clientAddress} from '../../official-access';
@@ -123,7 +124,7 @@ async function accessible(p: Row, t: string, r: Row, write = false) {
     const m = await ministryOf(p, t, r);
     scope(p, m);
 }
-async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', filter==='1=1'?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id) VALUES (?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null)); }
+async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', filter==='1=1'?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id,important) VALUES (?,?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null,target.important?1:0)); }
 async function readAccess(p: Row, t: string, r: Row) { if(t==='events'&&!r.ministry_id)return; if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);} if (t.startsWith('children_') && !canChildren(p))
     fail('Acesso infantil restrito.', 403); const m = await ministryOf(p, t, r); if (!globalRead(p)) {
     const allowed = p.role === 'Integrante' ? !!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, p.member_id || '', m) : p.ministry_id === m;
@@ -226,9 +227,10 @@ async function boot(p: Row) {
     data.audit_logs = p.role === 'Administrador' ? await all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [];
     return data;
 }
-async function handle(request: Request) {
+async function handleInner(request: Request) {
     try {
         const path = new URL(request.url).pathname.replace(/^\/api\//, '').split('/'), action = path.join('/');
+        if(action==='push/dispatch')return await pushCron(request,{env,all,one,stmt,db,requestBody,defer:waitUntil});
         if(action==='whatsapp/webhook')return await whatsappWebhook(request,{env,one,stmt,db,requestBody});
         const uploadRequest = (path[0] === 'library_materials' && path[2] === 'file') || (path[0]==='administrative'&&path[1]==='documents'&&request.method==='POST');
         const bodyLimit = uploadRequest ? 12000000 : 2000000;
@@ -314,7 +316,8 @@ async function handle(request: Request) {
         const p = await auth(request);
         if(p.demo&&!demoEnabled(env)&&action!=='auth/logout'){const response=json({error:'Entre com sua conta oficial para continuar.'},401);response.headers.set('Set-Cookie','church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure');return response;}
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
-        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('push/')&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        const push=await pushApi({path,p,request,body,env,all,one,stmt,db,json,hash,throttle});if(push)return push;
         const whatsapp=await whatsappSettingsApi({path,request,body,p,one,all,stmt,db,json,audit,env,verifyAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttle});if(whatsapp)return whatsapp;
         const product=await productApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,memberIn,audit});if(product)return product;
         const administrative=await adminApi({path,request,body,p,all,one,stmt,db,fail,json,audit,ownRow,bucket:bucket(),mtls:(env as any).FISCAL_MTLS,fiscalEnv:env,verifyFiscalAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttleFiscal:throttle});
@@ -326,6 +329,7 @@ async function handle(request: Request) {
         if (action === 'boot' && request.method === 'GET'){await administrativeReminders(p,all,stmt,db);return json(await boot(p));}
         if (action === 'auth/logout' && request.method === 'POST') {
             const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1] || '';
+            if(typeof body.push_endpoint==='string')await stmt('UPDATE push_subscriptions SET active=0,updated_at=? WHERE id=? AND profile_id=?',now(),await hash(body.push_endpoint),p.id).run();
             await stmt('DELETE FROM sessions WHERE id=?', await hash(token)).run();
             const r = json({ ok: true });
             r.headers.set('Set-Cookie', 'church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
@@ -663,9 +667,9 @@ async function handle(request: Request) {
             if (t === 'schedule_assignments' && (ownAssignment || (await ownRow(p, 'schedules', merged.schedule_id)).status === 'Publicada'))
                 ops.push(...await notify(p, ownAssignment ? 'Resposta de escala' : 'Você foi escalado', ownAssignment ? `${p.name}: ${vals.status}` : 'Consulte suas próximas escalas.', ownAssignment ? 'role=? OR ministry_id=?' : 'member_id=?', ownAssignment ? ['Administrador', mid] : [merged.member_id],{schedule_id:merged.schedule_id}));
             if (t === 'events')
-                ops.push(...await notify(p, old ? 'Evento atualizado' : 'Novo evento', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : []));
+                ops.push(...await notify(p, old ? 'Evento atualizado' : 'Novo evento', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : [],{event_id:rid,important:true}));
             if (t === 'announcements')
-                ops.push(...await notify(p, 'Novo comunicado', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : []));
+                ops.push(...await notify(p, 'Novo comunicado', merged.title, mid ? 'ministry_id=? OR member_id IN (SELECT member_id FROM ministry_members WHERE ministry_id=? AND deleted_at IS NULL)' : '1=1', mid ? [mid, mid] : [],{important:merged.priority!=='Normal'}));
             if (t === 'absence_requests')
                 ops.push(...await notify(p, old ? 'Solicitação de ausência analisada' : 'Nova solicitação de ausência', vals.status || 'Pendente', old ? 'member_id=?' : 'role=? OR ministry_id=?', old ? [merged.member_id] : ['Administrador', mid]));
         }
@@ -697,4 +701,5 @@ async function handle(request: Request) {
         return json({ error: 'Não foi possível concluir. Tente novamente ou contate o administrador.' }, 500);
     }
 }
+async function handle(request:Request){const result=await handleInner(request);const action=new URL(request.url).pathname;if(result.ok&&(request.method!=='GET'||action==='/api/boot')&&!['/api/push/dispatch','/api/whatsapp/webhook'].includes(action)){waitUntil(drainPush({env,all,one,stmt,db}).catch(()=>{}));}return result;}
 export const GET = handle, POST = handle, PATCH = handle, DELETE = handle;

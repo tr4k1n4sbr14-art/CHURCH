@@ -1,0 +1,16 @@
+const CACHE='familia-public-v1';
+const STATIC=['/offline.html','/offline.js','/logo-igreja-familia.png','/app-icon.svg'];
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(STATIC))));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const name of await caches.keys())if(name.startsWith('familia-public-')&&name!==CACHE)await caches.delete(name);await self.clients.claim();})()));
+self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting();});
+self.addEventListener('fetch',event=>{
+ const url=new URL(event.request.url);if(event.request.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/api/'))return;
+ if(event.request.mode==='navigate'){event.respondWith(fetch(event.request).catch(()=>caches.match('/offline.html')));return;}
+ if(STATIC.includes(url.pathname))event.respondWith(caches.match(event.request).then(cached=>cached||fetch(event.request)));
+});
+self.addEventListener('push',event=>event.waitUntil((async()=>{
+ let value={};try{value=event.data?.json()||{};}catch{}
+ await self.registration.showNotification('FAMILIA IGREJA',{body:'Você tem um aviso importante. Abra o app para consultar os detalhes.',icon:'/logo-igreja-familia.png',badge:'/logo-igreja-familia.png',tag:typeof value.tag==='string'?value.tag:'familia-important',renotify:false,data:{url:'/?page=notifications'}});
+ if(self.navigator?.setAppBadge)await self.navigator.setAppBadge(1).catch(()=>{});
+})()));
+self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const url=new URL('/?page=notifications',self.location.origin).href;const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const client of windows)if(new URL(client.url).origin===self.location.origin){await client.navigate(url);return client.focus();}return self.clients.openWindow(url);})());});

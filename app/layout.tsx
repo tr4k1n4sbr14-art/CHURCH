@@ -12,8 +12,11 @@ import "./product.css";
 
 export const metadata: Metadata = {
   title: "FAMILIA IGREJA · Gestão ministerial",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {capable:true,title:"FAMILIA IGREJA",statusBarStyle:"black-translucent"},
   description: "Pessoas, ministérios e propósito em um só lugar.",
   icons: {
+    apple: "/logo-igreja-familia.png",
     icon: "/logo-igreja-familia.png",
     shortcut: "/logo-igreja-familia.png",
   },

@@ -1,3 +1,4 @@
+import {testPush} from './test-push.mjs';
 import {testWhatsApp} from './test-whatsapp.mjs';
 import {testFiscalCertificate} from './test-fiscal-certificate.mjs';
 import {testProduct} from './test-product.mjs';
@@ -14,7 +15,7 @@ import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 mkdirSync('.sites-runtime',{recursive:true});
-await build({entryPoints:[new URL('../app/api/[...path]/route.ts',import.meta.url).pathname.replace(/^\/(\w:)/,'$1')],outfile:'.sites-runtime/api-test.mjs',bundle:true,platform:'node',format:'esm',plugins:[{name:'test-db',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const env=globalThis.__churchTestEnv;'}));}}]});
+await build({entryPoints:[new URL('../app/api/[...path]/route.ts',import.meta.url).pathname.replace(/^\/(\w:)/,'$1')],outfile:'.sites-runtime/api-test.mjs',bundle:true,platform:'node',format:'esm',plugins:[{name:'test-db',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const env=globalThis.__churchTestEnv; export const waitUntil=p=>{(globalThis.__churchBackground ||= []).push(Promise.resolve(p));};'}));}}]});
 const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');for(const file of readdirSync('drizzle').filter(x=>x.endsWith('.sql')))db.exec(readFileSync('drizzle/'+file,'utf8').replaceAll('--> statement-breakpoint',''));
 class Prepared { constructor(sql,args=[]){this.sql=sql;this.args=args;}bind(...args){return new Prepared(this.sql,args);}async all(){return {results:db.prepare(this.sql).all(...this.args)};}async first(){return db.prepare(this.sql).get(...this.args)||null;}async run(){const result=db.prepare(this.sql).run(...this.args);return {...result,meta:{changes:Number(result.changes)}};} }
 let dbQueue=Promise.resolve();
@@ -181,5 +182,6 @@ const officialChecks=await testOfficial({call,assert,ac,db});checks+=officialChe
 const productChecks=await testProduct({call,assert,ac,db});checks+=productChecks;
 const certificateChecks=await testFiscalCertificate({call,assert,ac,db,files});checks+=certificateChecks;
 const whatsappChecks=await testWhatsApp({call,assert,ac,db,route});checks+=whatsappChecks;
+const pushChecks=await testPush({call,assert,ac,db,route});checks+=pushChecks;
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 

@@ -22,8 +22,8 @@ export async function adminApi(ctx:any):Promise<Response|null>{
    const recipients=purchase?"(u.id=r.created_by OR (u.role IN ('Administrador','Pastor') OR json_extract(u.permissions,'$.admin_approvals')=1) AND r.status='Em análise')":"(u.id=r.created_by OR u.id=r.responsible_id OR (u.role IN ('Administrador','Pastor') OR json_extract(u.permissions,'$.admin_maintenance')=1) AND r.status='Aberto')";
    // Read the updated row inside the same transaction: an alert failure must
    // never leave a successful business operation reported as unsuccessful.
-   transaction.push(stmt(`INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at)
-    SELECT lower(hex(randomblob(16))),r.church_id,u.id,?,r.title || ' · ' || r.status || '. Acompanhe em Administrativo.',?,?
+   transaction.push(stmt(`INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,important)
+    SELECT lower(hex(randomblob(16))),r.church_id,u.id,?,r.title || ' · ' || r.status || '. Acompanhe em Administrativo.',?,?,1
     FROM admin_${entity} r JOIN profiles u ON u.church_id=r.church_id
     WHERE r.id=? AND r.church_id=? AND r.deleted_at IS NULL AND u.status='Ativo' AND u.deleted_at IS NULL AND u.id!=? AND ${recipients}
     ORDER BY u.id LIMIT 80`,purchase?'Solicitação de compra atualizada':'Chamado de manutenção atualizado',at,at,value,p.church_id,p.id));

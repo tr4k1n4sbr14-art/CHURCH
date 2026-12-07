@@ -1,0 +1,17 @@
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const manifest=JSON.parse(readFileSync('public/manifest.webmanifest','utf8')),logo=readFileSync('public/logo-igreja-familia.png'),svg=readFileSync('public/app-icon.svg','utf8');
+assert.equal(manifest.name,'FAMILIA IGREJA');assert.equal(manifest.display,'standalone');assert.equal(manifest.scope,'/');assert.ok(manifest.icons.some(i=>i.sizes==='192x192'));assert.ok(manifest.icons.some(i=>i.sizes==='512x512'));assert.ok(manifest.icons.some(i=>i.purpose.includes('maskable')));assert.equal(Buffer.from(svg.match(/base64,([^"']+)/)[1],'base64').compare(logo),0);
+const html=readFileSync('vercel/index.html','utf8');assert.ok(html.includes('rel="manifest"'));assert.ok(html.includes('rel="apple-touch-icon"'));assert.ok(html.includes('apple-mobile-web-app-capable'));
+const handlers={},notifications=[],opened=[],cacheOps=[];let cached=new Response('<h1>Offline público</h1>');
+const self={location:{origin:'https://familiaigreja-eta.vercel.app'},addEventListener:(k,v)=>handlers[k]=v,registration:{showNotification:async(...args)=>notifications.push(args)},clients:{claim:async()=>{},matchAll:async()=>[],openWindow:async url=>opened.push(url)},navigator:{setAppBadge:async()=>{}},skipWaiting:()=>{}};
+const context={self,URL,Response,caches:{open:async()=>({addAll:async urls=>cacheOps.push(urls)}),keys:async()=>['familia-public-old','unrelated-cache'],delete:async key=>cacheOps.push(key),match:async()=>cached},fetch:async()=>{throw Error('offline');}};
+vm.runInNewContext(readFileSync('public/sw.js','utf8'),context);
+let pending;handlers.install({waitUntil:p=>pending=p});await pending;assert.ok(cacheOps[0].includes('/offline.html'));assert.ok(!cacheOps[0].includes('/'));assert.ok(!cacheOps[0].some(u=>u.startsWith('/api/')));
+handlers.activate({waitUntil:p=>pending=p});await pending;assert.ok(cacheOps.includes('familia-public-old'));assert.ok(!cacheOps.includes('unrelated-cache'));
+let intercepted=false;handlers.fetch({request:{url:self.location.origin+'/api/boot',method:'GET',mode:'cors'},respondWith:()=>intercepted=true});assert.equal(intercepted,false);
+handlers.fetch({request:{url:self.location.origin+'/?page=account',method:'GET',mode:'navigate'},respondWith:p=>pending=p});assert.equal(await(await pending).text(),'<h1>Offline público</h1>');
+handlers.push({data:{json:()=>({body:'segredo financeiro',url:'https://evil.example',tag:'test'})},waitUntil:p=>pending=p});await pending;assert.equal(notifications.length,1);assert.ok(!JSON.stringify(notifications).includes('segredo financeiro'));assert.equal(notifications[0][1].data.url,'/?page=notifications');
+handlers.notificationclick({notification:{close:()=>{},data:{url:'https://evil.example'}},waitUntil:p=>pending=p});await pending;assert.equal(opened[0],self.location.origin+'/?page=notifications');
+console.log('PASSOU: instalação, ícone original, metadados iOS, cache público, offline, push discreto e abertura segura.');
