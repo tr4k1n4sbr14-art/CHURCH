@@ -1,4 +1,5 @@
 import {churchCommunityApi} from '../../church-community-api';
+import {memberMinistryEditOps} from '../../member-ministry-edit';
 import {pushApi,pushCron,drainPush} from '../../push-api';
 import {whatsappWebhook,whatsappSettingsApi} from '../../whatsapp-webhook';
 import {productApi} from '../../product-api';
@@ -583,7 +584,7 @@ async function handleInner(request: Request) {
                 for (const k of Object.keys(vals))
                     if (!['status'].includes(k))
                         fail('Somente o administrador pode alterar dados pessoais compartilhados. O líder pode alterar o status e os vínculos ministeriais.', 403);
-                if (vals.status && (await all('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND deleted_at IS NULL', p.church_id, old.id)).length > 1)
+                if (vals.status && vals.status!==old.status && (await all('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND deleted_at IS NULL', p.church_id, old.id)).length > 1)
                     fail('Este integrante participa de mais de um ministério. Solicite a alteração de status ao administrador.', 403);
             }
         }
@@ -632,14 +633,15 @@ async function handleInner(request: Request) {
         if (t === 'schedules' && vals.status === 'Publicada' && (!old || old.status === 'Rascunho') && !await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL', p.church_id, id || ''))
             fail('Salve como rascunho e adicione a equipe antes de publicar.');
         const rid = id || uuid(), at = now(), ops: any[] = [];
+        if(t==='members'&&request.method==='PATCH'&&body.ministry_assignment!==undefined)ops.push(...await memberMinistryEditOps({p,memberId:rid,input:body.ministry_assignment,one,stmt,fail,at}));
         if (request.method === 'DELETE') {
             ops.push(stmt(`UPDATE ${t} SET deleted_at=?,updated_at=? WHERE id=? AND church_id=?`, at, at, rid, p.church_id));
         }
         else if (old) {
             const keys = Object.keys(vals);
-            if (!keys.length)
+            if (!keys.length&&!ops.length)
                 fail('Nenhuma alteração informada.');
-            ops.push(stmt(`UPDATE ${t} SET ${keys.map(k => k + '=?').join(',')},updated_at=? WHERE id=? AND church_id=?`, ...keys.map(k => vals[k]), at, rid, p.church_id));
+            if(keys.length)ops.push(stmt(`UPDATE ${t} SET ${keys.map(k => k + '=?').join(',')},updated_at=? WHERE id=? AND church_id=?`, ...keys.map(k => vals[k]), at, rid, p.church_id));
         }
         else {
             if (t === 'announcements')

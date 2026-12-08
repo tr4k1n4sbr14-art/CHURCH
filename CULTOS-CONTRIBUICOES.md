@@ -20,6 +20,8 @@ Administrador e Pastor criam campanhas e necessidades por item/unidade/meta. Cad
 
 Administrador e Pastor podem vincular qualquer usuário da mesma igreja, inclusive o próprio perfil. Se faltar cadastro pessoal, a vinculação cria esse cadastro sem copiar dados de outras pessoas por e-mail. O vínculo como voluntário converte Membro em Integrante. Perfis Administrador e Pastor são preservados. Somente Administrador/Pastor podem conceder Líder ou Vice-líder e definir seu ministério.
 
+Em Integrantes, edite a pessoa para selecionar Ministério, Cargo no ministério e Função na equipe. Os vínculos existentes aparecem como seleções dentro do modal; outros ministérios são preservados. As alterações pessoais e ministeriais são salvas em uma única transação. Para associar uma conta existente, em Adicionar integrante escolha Selecionar usuário já cadastrado. Não há formulário de vinculação solto na página.
+
 Líder (e Vice-líder com gestão autorizada) pode atribuir função de voluntário e adicionar usuários apenas ao ministério vinculado ao próprio perfil. Não pode conceder perfil de liderança nem alterar o vínculo de uma liderança. A seleção mostra apenas nomes e identificadores, sem expor e-mails, dados pessoais ou permissões.
 
 Membro e Integrante não têm a área Integrantes, diretório de atribuição ou permissão para alterar cargos/vínculos. Integrantes da Mídia podem operar os links dos cultos, sem receber permissões administrativas por isso.
