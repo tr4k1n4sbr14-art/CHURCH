@@ -212,6 +212,8 @@ async function boot(p: Row) {
             rows = rows.filter(r => r.status !== 'Rascunho');
         data[t] = rows;
     }
+    // Team labels exclude contacts, birthdays and private member records.
+    data.team_people = p.role === 'Integrante' && allowed?.length ? await all('SELECT DISTINCT m.id,m.name FROM members m JOIN ministry_members mm ON mm.member_id=m.id AND mm.church_id=m.church_id WHERE m.church_id=? AND m.deleted_at IS NULL AND mm.deleted_at IS NULL AND mm.ministry_id IN (' + allowed.map(() => '?').join(',') + ')', p.church_id, ...allowed) : [];
     data.birthdays = church.birthday_privacy ? await all('SELECT id,name,photo,substr(birth_date,6) AS birthday FROM members WHERE church_id=? AND birthday_visible=1 AND status=? AND deleted_at IS NULL' + (allowed === null ? '' : ' AND id IN (SELECT member_id FROM ministry_members WHERE church_id=? AND deleted_at IS NULL AND ministry_id IN (' + (allowed.length ? allowed.map(() => '?').join(',') : 'NULL') + '))'), p.church_id, 'Ativo', ...(allowed === null ? [] : [p.church_id, ...allowed])) : [];
     data.schedule_summary = (await all("SELECT schedule_id,COUNT(*) AS total,SUM(CASE WHEN status IN ('Confirmado','Presente') THEN 1 ELSE 0 END) AS confirmed,SUM(CASE WHEN status='Aguardando confirmação' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN status='Não poderá comparecer' THEN 1 ELSE 0 END) AS unavailable FROM schedule_assignments WHERE church_id=? AND deleted_at IS NULL GROUP BY schedule_id", p.church_id)).filter(r => data.schedules.some((s: Row) => s.id === r.schedule_id));
     const reminders = [];
@@ -227,7 +229,7 @@ async function boot(p: Row) {
     if (reminders.length)
         await db().batch(reminders);
     data.notifications = await all('SELECT * FROM notifications WHERE church_id=? AND profile_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100', p.church_id, p.id);
-    data.audit_logs = p.role === 'Administrador' ? await all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [];
+    data.audit_logs = globalRead(p) ? await all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [];
     return data;
 }
 async function handleInner(request: Request) {

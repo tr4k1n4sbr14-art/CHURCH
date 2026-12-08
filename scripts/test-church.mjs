@@ -56,7 +56,7 @@ const schedule=await call('schedules','POST',{title:'Escala de teste',ministry_i
 await call('schedules/'+schedule.id,'PATCH',{status:'Publicada'},lc,400);
 await call('schedule_assignments','POST',{schedule_id:schedule.id,member_id:m2.id},lc,400);
 const assignment=await call('schedule_assignments','POST',{schedule_id:schedule.id,member_id:member.id,role_id:role},lc);
-let mb=await call('boot','GET',undefined,mc);assert.equal(mb.schedules.length,0);assert.equal(mb.members.length,1);assert.equal(mb.members[0].notes,undefined);assert.equal(mb.birthdays.length,0);assert.equal(mb.audit_logs.length,0);checks+=5;
+let mb=await call('boot','GET',undefined,mc);assert.ok(mb.team_people.some(p=>p.id===member.id));assert.ok(!mb.team_people.some(p=>p.id===m2.id));assert.ok(mb.team_people.every(p=>Object.keys(p).sort().join(',')==='id,name'));checks+=3;assert.equal(mb.schedules.length,0);assert.equal(mb.members.length,1);assert.equal(mb.members[0].notes,undefined);assert.equal(mb.birthdays.length,0);assert.equal(mb.audit_logs.length,0);checks+=5;
 await call('schedules/'+schedule.id,'PATCH',{status:'Publicada'},lc);
 mb=await call('boot','GET',undefined,mc);assert.equal(mb.schedules.length,1);assert.ok(mb.notifications.some(n=>n.title==='Escala atualizada'));checks+=2;
 await call('schedules/'+schedule.id,'PATCH',{title:'Mudança por integrante'},mc,403);
@@ -77,7 +77,7 @@ mb=await call('boot','GET',undefined,mc);assert.equal(mb.meeting_minutes.length,
 const cls=await call('children_classes','POST',{name:'Turma teste',ministry_id:infantil,responsible_id:m3.id},ac);
 await call('children_enrollments','POST',{class_id:cls.id,name:'Criança teste',guardian_id:m3.id},ac);
 await call('children_enrollments','POST',{class_id:cls.id,name:'Acesso indevido',guardian_id:member.id},lc,403);
-const pb=await call('boot','GET',undefined,pc);assert.equal(pb.children_enrollments.length,1);assert.equal(pb.ministries.length,5);assert.equal(pb.meeting_minutes.length,1);checks+=3;
+const pb=await call('boot','GET',undefined,pc);assert.equal(pb.children_enrollments.length,1);assert.equal(pb.ministries.length,5);assert.equal(pb.meeting_minutes.length,1);assert.ok(pb.audit_logs.length>0);checks+=4;
 await call('announcements','POST',{title:'Aviso teste',content:'Mensagem teste',ministry_id:louvor},lc);
 await call('notifications/read','POST',{},mc);mb=await call('boot','GET',undefined,mc);assert.ok(mb.notifications.every(n=>n.read_at));checks++;
 await call('events','POST',{title:'Erro de data',ministry_id:louvor,start_at:'2027-05-01',end_at:'2027-04-01'},lc,400);

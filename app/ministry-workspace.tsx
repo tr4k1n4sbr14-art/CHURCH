@@ -32,8 +32,8 @@ function minOf(data: Row, r: Row): any { if (r.ministry_id)
     return e ? minOf(data, e) : null;
 } return null; }
 const when = (v: any) => v ? new Date(v.length === 10 ? v + 'T12:00:00' : v).toLocaleString('pt-BR', { day: '2-digit', month: 'short', ...(v.length > 10 ? { hour: '2-digit', minute: '2-digit' } : {}) }) : '—';
-export function display(data: Row, key: string, value: any) { const refs: Row = { member_id: 'members', responsible_id: 'members', vocal_id: 'members', teacher_id: 'members', guardian_id: 'members', song_id: 'music_songs', choreography_id: 'choreographies', sector_id: 'service_sectors', enrollment_id: 'children_enrollments', class_id: 'children_classes', schedule_id: 'schedules' }; if (refs[key]) {
-    const v = (data[refs[key]] || []).find((x: Row) => x.id === value);
+export function display(data: Row, key: string, value: any) { const refs: Row = { ministry_id: 'ministries', role_id: 'ministry_roles', event_id: 'events', member_id: 'members', responsible_id: 'members', vocal_id: 'members', teacher_id: 'members', guardian_id: 'members', song_id: 'music_songs', choreography_id: 'choreographies', sector_id: 'service_sectors', enrollment_id: 'children_enrollments', class_id: 'children_classes', schedule_id: 'schedules' }; if (refs[key]) {
+    const v = (data[refs[key]] || []).find((x: Row) => x.id === value) || (refs[key] === 'members' ? (data.team_people || []).find((x: Row) => x.id === value) : null);
     return v?.name || v?.title || '—';
 } if (key.endsWith('_at'))
     return when(value); if (['done', 'authorized'].includes(key))

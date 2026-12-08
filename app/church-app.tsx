@@ -60,7 +60,7 @@ export default function ChurchApp() {
     const [authCapabilities,setAuthCapabilities]=useState({demoAvailable:false,ownerActivationAvailable:false});
     const applyAuthStatus=(s:Row)=>{setConfigured(s.configured);setAuthCapabilities({demoAvailable:!!s.demo_available,ownerActivationAvailable:!!s.owner_activation_available});if(window.location.hash==='#ativar'&&s.owner_activation_available)setAuthMode('activate');};
     const user = data?.user, demo=!!user?.demo, admin = ['Administrador','Pastor'].includes(user?.role), isChurchMember = user?.role === 'Membro', isMember = ['Integrante','Membro'].includes(user?.role), manage = !!user && !demo && (admin || user.role === 'Líder' || (['Vice-líder', 'Pastor'].includes(user.role) && user.permissions?.manage)), childrenAccess = admin || (manage && user?.permissions?.children);
-    const list = (key: string): Row[] => data?.[key] || [], find = (key: string, id: any) => list(key).find(r => r.id === id), minName = (id: any) => find('ministries', id)?.name || 'Toda a igreja';
+    const list = (key: string): Row[] => data?.[key] || [], find = (key: string, id: any) => list(key).find(r => r.id === id) || (key === 'members' ? list('team_people').find(r => r.id === id) : undefined), minName = (id: any) => find('ministries', id)?.name || 'Toda a igreja';
     const notify = (text: string, error = false) => { setToast({ text, error }); setTimeout(() => setToast(null), 6000); };
     const refresh = async () => { const d = await api('boot'); setData(d); setConfigured(true); return d; };
     useEffect(() => {
@@ -113,7 +113,7 @@ export default function ChurchApp() {
     const fmt = (key: string, v: any) => {
         if (['song_id', 'vocal_id', 'choreography_id', 'teacher_id', 'sector_id', 'enrollment_id', 'checked_in_at', 'checked_out_at', 'done', 'authorized'].includes(key))
             return display(data!, key, v);
-        const refs: Row = { member_id: 'members', responsible_id: 'members', guardian_id: 'members', ministry_id: 'ministries', role_id: 'ministry_roles', schedule_id: 'schedules', meeting_id: 'meetings', class_id: 'children_classes' };
+        const refs: Row = { event_id:'events',member_id: 'members', responsible_id: 'members', guardian_id: 'members', ministry_id: 'ministries', role_id: 'ministry_roles', schedule_id: 'schedules', meeting_id: 'meetings', class_id: 'children_classes' };
         if (refs[key]) {
             const r = find(refs[key], v);
             return r?.name || r?.title || (key === 'ministry_id' ? 'Geral' : '—');
@@ -322,8 +322,8 @@ function FormModal({ modal, user, data, busy, close, onSave, onPassword, onReloa
         if(f.source==='ministry_roles'&&!mid)return [];
         if (f.source === 'ministry_roles' && mid)
             rows = rows.filter((r: Row) => r.ministry_id === mid);
-        if(f.source==='members'&&['schedules','children_classes','meeting_minutes','schedule_assignments','attendance','meeting_attendees','service_assignments','children_class_team','children_lessons','schedule_songs'].includes(resource)&&!mid)return [];
-        if (f.source === 'members' && ['schedules','children_classes','meeting_minutes','schedule_assignments', 'attendance', 'meeting_attendees', 'service_assignments', 'children_class_team', 'children_lessons', 'schedule_songs'].includes(resource) && mid) {
+        if(f.source==='members'&&['operational_checklists','schedules','children_classes','meeting_minutes','schedule_assignments','attendance','meeting_attendees','service_assignments','children_class_team','children_lessons','schedule_songs'].includes(resource)&&!mid)return [];
+        if (f.source === 'members' && ['operational_checklists','schedules','children_classes','meeting_minutes','schedule_assignments', 'attendance', 'meeting_attendees', 'service_assignments', 'children_class_team', 'children_lessons', 'schedule_songs'].includes(resource) && mid) {
             const ids = data.ministry_members.filter((r: Row) => r.ministry_id === mid).map((r: Row) => r.member_id);
             rows = rows.filter((r: Row) => ids.includes(r.id));
             if (['attendance', 'service_assignments'].includes(resource)) {
