@@ -1,3 +1,4 @@
+import {testChurchCommunity} from './test-church-community.mjs';
 import {testPush} from './test-push.mjs';
 import {testWhatsApp} from './test-whatsapp.mjs';
 import {testFiscalCertificate} from './test-fiscal-certificate.mjs';
@@ -23,7 +24,7 @@ globalThis.__churchTestEnv={DB:{prepare:sql=>new Prepared(sql),batch(queries){co
 globalThis.__churchTestEnv.DATA_ENCRYPTION_KEYS=JSON.stringify({active:'test',keys:{test:randomBytes(32).toString('base64')}});
 globalThis.__churchTestEnv.AUTH_PEPPER=randomBytes(32).toString('hex');
 const route=await import('../.sites-runtime/api-test.mjs');let checks=0;
-async function call(path,method='GET',body,cookie,expected=200,extra={}) {const req=new Request('https://church.test/api/'+path,{method,headers:{...(method==='GET'?{}:{'Content-Type':'application/json',origin:'https://church.test'}),...(cookie?{cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});const res=await route[method](req);const data=await res.json();assert.equal(res.status,expected,path+': '+JSON.stringify(data));checks++;return {...data,cookie:res.headers.get('set-cookie')?.split(';')[0]};}
+async function call(path,method='GET',body,cookie,expected=200,extra={}) {if(path==='auth/register'&&body&&!('birth_date'in body))body={...body,birth_date:'2000-06-15'};const req=new Request('https://church.test/api/'+path,{method,headers:{...(method==='GET'?{}:{'Content-Type':'application/json',origin:'https://church.test'}),...(cookie?{cookie}:{}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});const res=await route[method](req);const data=await res.json();assert.equal(res.status,expected,path+': '+JSON.stringify(data));checks++;return {...data,cookie:res.headers.get('set-cookie')?.split(';')[0]};}
 await call('boot','GET',undefined,null,401);await call('auth/setup','POST',{church_name:'TESTE ISOLADO',name:'Admin de teste',email:'admin@example.test',password:'Senha-de-teste-123!'},null,403);
 const admin=await call('auth/setup','POST',{church_name:'TESTE ISOLADO',name:'Admin de teste',email:'admin@example.test',password:'Senha-de-teste-123!'},null,200,{'oai-authenticated-user-id':'owner-test'});const ac=admin.cookie;
 await call('auth/setup','POST',{},null,409,{'oai-authenticated-user-id':'owner-test'});
@@ -46,7 +47,7 @@ await call('events','POST',{title:'Evento geral indevido',start_at:'2027-05-01T2
 await call('members/'+m2.id,'PATCH',{status:'Inativo'},lc,403);
 await call('members/'+member.id,'PATCH',{email:'changed@example.test'},lc,403);
 await call('events','POST',{title:'Vice não autorizado',ministry_id:louvor,start_at:'2027-05-01T20:00:00.000Z'},vc,403);
-await call('events','POST',{title:'Pastor consulta',start_at:'2027-05-01T20:00:00.000Z'},pc,403);
+await call('events','POST',{title:'Pastor gestão completa',start_at:'2027-05-01T20:00:00.000Z'},pc);
 await call('profiles/'+leader.id,'PATCH',{permissions:{manage:true,children:true}},lc,403);
 const event=await call('events','POST',{title:'Evento de teste',ministry_id:louvor,start_at:'2027-05-01T20:00:00.000Z'},lc);
 const schedule=await call('schedules','POST',{title:'Escala de teste',ministry_id:louvor,event_id:event.id,start_at:'2027-05-01T20:00:00.000Z',status:'Rascunho'},lc);
@@ -74,7 +75,7 @@ mb=await call('boot','GET',undefined,mc);assert.equal(mb.meeting_minutes.length,
 const cls=await call('children_classes','POST',{name:'Turma teste',ministry_id:infantil,responsible_id:m3.id},ac);
 await call('children_enrollments','POST',{class_id:cls.id,name:'Criança teste',guardian_id:m3.id},ac);
 await call('children_enrollments','POST',{class_id:cls.id,name:'Acesso indevido',guardian_id:member.id},lc,403);
-const pb=await call('boot','GET',undefined,pc);assert.equal(pb.children_enrollments.length,0);assert.equal(pb.ministries.length,5);assert.equal(pb.meeting_minutes.length,1);checks+=3;
+const pb=await call('boot','GET',undefined,pc);assert.equal(pb.children_enrollments.length,1);assert.equal(pb.ministries.length,5);assert.equal(pb.meeting_minutes.length,1);checks+=3;
 await call('announcements','POST',{title:'Aviso teste',content:'Mensagem teste',ministry_id:louvor},lc);
 await call('notifications/read','POST',{},mc);mb=await call('boot','GET',undefined,mc);assert.ok(mb.notifications.every(n=>n.read_at));checks++;
 await call('events','POST',{title:'Erro de data',ministry_id:louvor,start_at:'2027-05-01',end_at:'2027-04-01'},lc,400);
@@ -183,5 +184,6 @@ const productChecks=await testProduct({call,assert,ac,db});checks+=productChecks
 const certificateChecks=await testFiscalCertificate({call,assert,ac,db,files});checks+=certificateChecks;
 const whatsappChecks=await testWhatsApp({call,assert,ac,db,route});checks+=whatsappChecks;
 const pushChecks=await testPush({call,assert,ac,db,route});checks+=pushChecks;
+checks+=await testChurchCommunity({call,assert,ac,pc,lc,mc:changed.cookie,louvor,midia,db});
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 

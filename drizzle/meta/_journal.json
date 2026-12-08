@@ -134,6 +134,13 @@
       "when": 1796677146678,
       "tag": "0018_quiet_morbius",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796689076819,
+      "tag": "0019_little_power_pack",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import {churchCommunityApi} from '../../church-community-api';
 import {pushApi,pushCron,drainPush} from '../../push-api';
 import {whatsappWebhook,whatsappSettingsApi} from '../../whatsapp-webhook';
 import {productApi} from '../../product-api';
@@ -58,9 +59,9 @@ async function auth(request: Request) {
     return p;
 }
 function globalRead(p: Row) { return ['Administrador', 'Pastor'].includes(p.role); }
-function manages(p: Row) { return p.role === 'Administrador' || p.role === 'Líder' || (p.role === 'Vice-líder' && p.permissions.manage) || (p.role === 'Pastor' && p.permissions.manage); }
+function manages(p: Row) { return globalRead(p) || p.role === 'Líder' || (p.role === 'Vice-líder' && p.permissions.manage); }
 function scope(p: Row, m: any) {
-    if (p.role === 'Administrador' || (p.role === 'Pastor' && p.permissions.manage))
+    if (globalRead(p))
         return;
     if (!manages(p) || !m || m !== p.ministry_id)
         fail('Você não tem permissão para alterar este ministério.', 403);
@@ -105,10 +106,10 @@ async function memberIn(p: Row, member: string, m: string) {
     if (!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, member, m))
         fail('O integrante deve estar vinculado a este ministério.');
 }
-function canChildren(p: Row) { return p.role === 'Administrador' || (manages(p) && p.permissions.children === true); }
+function canChildren(p: Row) { return globalRead(p) || (manages(p) && p.permissions.children === true); }
 async function accessible(p: Row, t: string, r: Row, write = false) {
     if (['profiles', 'ministries'].includes(t)) {
-        if (p.role !== 'Administrador')
+        if (!globalRead(p))
             fail('Acesso exclusivo do administrador.', 403);
         return;
     }
@@ -146,7 +147,7 @@ async function boot(p: Row) {
     const data: Row = { user: safe(p), church };
     for (const t of Object.keys(fields)) {
         if (t === 'profiles') {
-            data[t] = p.role === 'Administrador' ? (await all('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL', p.church_id)) : [];
+            data[t] = globalRead(p) ? (await all('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL', p.church_id)) : [];
             continue;
         }
         if (t === 'ministry_members') {
@@ -316,7 +317,8 @@ async function handleInner(request: Request) {
         const p = await auth(request);
         if(p.demo&&!demoEnabled(env)&&action!=='auth/logout'){const response=json({error:'Entre com sua conta oficial para continuar.'},401);response.headers.set('Set-Cookie','church_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure');return response;}
         if(p.demo&&request.method!=='GET'&&!['auth/logout','notifications/read'].includes(action))fail('Este acesso de demonstração permite somente consulta. Os cadastros reais permanecem protegidos.',403);
-        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('push/')&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        if(p.role==='Membro'&&request.method!=='GET'&&!['auth/logout','auth/password','notifications/read'].includes(action)&&!action.startsWith('church-community/')&&!action.startsWith('push/')&&!action.startsWith('product/')&&!action.startsWith('faith/')&&!action.startsWith('administrative/')&&!/^experience\/(prayers|registrations|group_members)(\/|$)/.test(action))fail('O perfil Membro tem acesso à comunidade, agenda e formação cristã.',403);
+        const community=await churchCommunityApi({path,p,request,body,all,one,stmt,db,fail,json,audit});if(community)return community;
         const push=await pushApi({path,p,request,body,env,all,one,stmt,db,json,hash,throttle});if(push)return push;
         const whatsapp=await whatsappSettingsApi({path,request,body,p,one,all,stmt,db,json,audit,env,verifyAccount:(v:string)=>verifyPassword(v,p.password_hash,env.AUTH_PEPPER),throttle});if(whatsapp)return whatsapp;
         const product=await productApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,memberIn,audit});if(product)return product;
@@ -344,7 +346,7 @@ async function handleInner(request: Request) {
             return session(p, request);
         }
         if (action === 'auth/recovery' && request.method === 'POST') {
-            if (p.role !== 'Administrador')
+            if (!globalRead(p))
                 fail('Acesso restrito.', 403);
             const target = await ownRow(p, 'profiles', body.profile_id);
             const token = uuid() + uuid();
@@ -356,7 +358,7 @@ async function handleInner(request: Request) {
             return json({ ok: true });
         }
         if (action === 'settings' && request.method === 'PATCH') {
-            if (p.role !== 'Administrador')
+            if (!globalRead(p))
                 fail('Acesso restrito.', 403);
             if (!body.name?.trim())
                 fail('Informe o nome da igreja.');
@@ -599,11 +601,12 @@ async function handleInner(request: Request) {
                 fail('Selecione o ministério do líder.');
             if (['Integrante','Membro'].includes(merged.role) && !merged.member_id)
                 fail('Associe o usuário a um integrante.');
-            if (old?.id === p.id && (request.method === 'DELETE' || vals.status === 'Inativo' || (vals.role && vals.role !== 'Administrador')))
+            if (old?.id === p.id && (request.method === 'DELETE' || vals.status === 'Inativo' || (vals.role && vals.role !== p.role)))
                 fail('Você não pode remover seu próprio acesso de administrador.');
         }
         if (t === 'ministry_members' && !globalRead(p))
             await memberIn(p, merged.member_id, mid);
+        if(t==='ministry_members'&&!globalRead(p)&&((merged.position||'Integrante')!=='Integrante'||old&&old.position!=='Integrante'))fail('Somente Administrador ou Pastor atribui responsabilidades de liderança.',403);
         if (['ministry_members', 'schedule_assignments'].includes(t) && merged.role_id) {
             const role = await ownRow(p, 'ministry_roles', merged.role_id);
             if (role.ministry_id !== mid)

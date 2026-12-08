@@ -20,6 +20,7 @@ export async function activateOwner(ctx:any){
  if(!/^[a-f0-9]{64}$/.test(token)||!await activationAvailable(env,one)||!constantTimeEqual(await hash(token),env.OWNER_ACTIVATION_HASH)||String(body.email||'').trim().toLowerCase()!==env.OWNER_ACTIVATION_EMAIL.toLowerCase())fail('Código de ativação inválido, expirado ou já utilizado.',403);
  if(!await one("SELECT id FROM churches WHERE id='church'"))fail('Configure a igreja antes de ativar o administrador.',409);
  passwordCheck(body.password);
+
  const existing=await one("SELECT * FROM profiles WHERE church_id='church' AND email=?",env.OWNER_ACTIVATION_EMAIL.toLowerCase());
  const name=String(body.name||existing?.name||'').trim();if(!name||name.length>150)fail('Informe seu nome completo.');
  const at=new Date().toISOString(),profile={...existing,id:existing?.id||crypto.randomUUID(),church_id:'church',name,email:env.OWNER_ACTIVATION_EMAIL.toLowerCase(),role:'Administrador',permissions:'{}',status:'Ativo',password_hash:await password(body.password),created_at:existing?.created_at||at,updated_at:at};
@@ -36,6 +37,8 @@ export async function registerMember(ctx:any){
  const name=typeof body.name==='string'?body.name.trim():'',email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
  if(!name||name.length>150||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('Informe nome completo e e-mail válido.');
  passwordCheck(body.password);
+ const birth=String(body.birth_date||''),birthTime=Date.parse(birth+'T12:00:00Z');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(birth)||!Number.isFinite(birthTime)||new Date(birthTime).toISOString().slice(0,10)!==birth||birth<'1900-01-01'||birth>new Date().toISOString().slice(0,10))fail('Informe uma data de nascimento válida.');
  if(!await one("SELECT id FROM churches WHERE id='church'"))fail('A igreja ainda não está disponível para cadastros.',409);
  if(await one('SELECT id FROM profiles WHERE email=?',email))fail('Não foi possível cadastrar este e-mail. Entre na sua conta ou solicite recuperação ao administrador.',409);
  // A matching email alone never grants access to an existing person's private records.
@@ -43,7 +46,7 @@ export async function registerMember(ctx:any){
  const at=new Date().toISOString(),memberId=crypto.randomUUID();
  const p={id:crypto.randomUUID(),church_id:'church',member_id:memberId,name,email,role:'Membro',permissions:'{}',status:'Ativo',password_hash:await password(body.password),created_at:at,updated_at:at};
  await db().batch([
-  stmt('INSERT INTO members (id,church_id,name,email,status,joined_at,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',memberId,'church',name,matching?null:email,'Ativo',at.slice(0,10),'Autocadastro público. Conferir identidade antes de vincular a registros existentes.',at,at),
+  stmt('INSERT INTO members (id,church_id,name,email,status,joined_at,notes,birth_date,birthday_visible,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',memberId,'church',name,matching?null:email,'Ativo',at.slice(0,10),'Autocadastro público. Conferir identidade antes de vincular a registros existentes.',birth,body.birthday_visible===true||body.birthday_visible==='on'?1:0,at,at),
   stmt('INSERT INTO profiles (install_guide_seen_at,id,church_id,member_id,name,email,role,permissions,status,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)','',p.id,'church',memberId,name,email,'Membro','{}','Ativo',p.password_hash,at,at),
   audit(p,'Conta de membro criada na comunidade','profiles',p.id,{self_registration:true})
  ]);

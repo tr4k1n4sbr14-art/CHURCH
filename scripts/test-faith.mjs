@@ -25,7 +25,7 @@ export async function testFaith({call,assert:baseAssert,ac,nl,pc,member,m2,louvo
  await call('faith/readings','POST',{},mc);assert.equal((await call('faith/daily','GET',undefined,mc)).read,true);assert.equal((await call('faith/daily','GET',undefined,changed.cookie)).read,false);await call('faith/readings','POST',{},mc,409);
  await call('faith/courses','POST',{title:'Não autorizado',kind:'Escola Bíblica'},mc,403);
  await call('faith/courses','POST',{title:'Não autorizado',kind:'Escola Bíblica'},nl,403);
- await call('faith/courses','POST',{title:'Não autorizado',kind:'Escola Bíblica'},pc,403);
+ await call('faith/courses','POST',{title:'Curso criado pelo Pastor',kind:'Escola Bíblica'},pc);
  const course=await call('faith/courses','POST',{title:'Turma EBD',kind:'Escola Bíblica',description:'Descrição aprovada',instructor:'Professor teste',status:'Rascunho'},ac);
  const baptism=await call('faith/courses','POST',{title:'Turma batismo',kind:'Curso para Batismo',status:'Publicado'},ac);
  assert.ok(!(await call('faith/overview','GET',undefined,mc)).courses.some(c=>c.id===course.id));
