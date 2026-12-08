@@ -4,7 +4,7 @@
 
 O evento público de tipo **Culto** já cadastrado no calendário é a fonte única. Em **Cultos → Equipe de Mídia**, selecione esse evento, preencha os links, a capa, a mensagem e o pregador. **Destacar ao vivo** mantém um único destaque ativo; **Encerrar transmissão** remove o destaque. **Confirmar gravação e publicar** usa o link da gravação ou, se vazio, o mesmo link da transmissão. Encerrar sozinho não publica gravação.
 
-A página inicial consulta o destaque ao abrir, ao recuperar o foco e a cada minuto enquanto estiver visível. O app abre a transmissão na plataforma indicada, sem incorporar rastreamento ou vídeo de terceiros. A agenda é exportada em ICS e o endereço abre o mapa. Cada conta mantém seus próprios cultos salvos.
+O módulo Cultos consulta o destaque ao abrir, ao recuperar o foco e a cada minuto enquanto estiver visível. Cultos, Contribuir e Ações solidárias ficam como módulos independentes no grupo COMUNIDADE da barra lateral, sem faixa de atalhos no dashboard. Instalação e notificações são configuradas em Minha conta. O app abre a transmissão na plataforma indicada, sem incorporar rastreamento ou vídeo de terceiros. A agenda é exportada em ICS e o endereço abre o mapa. Cada conta mantém seus próprios cultos salvos.
 
 ## Contribuir
 
