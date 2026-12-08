@@ -1,4 +1,5 @@
 'use client';
+import {ministryIconList} from './module-icons';
 import {ChildrenReception,MinistryPreparation} from './ministry-improvements';
 import { useEffect, useState } from 'react';
 import { Music, Camera, Sparkles, Baby, HandHeart, Church, ArrowLeft, ArrowRight, Plus, CalendarDays, Users, BookOpen, ShieldCheck, Lock, ArrowUpRight, Search, ClipboardCheck, FileText, Check, ChevronUp, ChevronDown, Upload, Download, Pencil, Trash2, Clock } from 'lucide-react';
@@ -11,7 +12,7 @@ type Actions = {
     patch: (r: string, id: string, body: Row) => Promise<any>;
     remove: (r: string, row: Row) => void;
 };
-const names = ['Louvor', 'Mídia', 'Dança', 'Infantil', 'Diaconato'], icons = [Music, Camera, Sparkles, Baby, HandHeart];
+const names = ['Louvor', 'Mídia', 'Dança', 'Infantil', 'Diaconato'], icons = ministryIconList;
 const copy: Record<string, {
     headline: string;
     subtitle: string;
