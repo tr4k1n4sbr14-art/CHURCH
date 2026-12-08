@@ -1,0 +1,14 @@
+import {build} from 'esbuild';
+import {mkdirSync} from 'node:fs';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import assert from 'node:assert/strict';
+mkdirSync('.sites-runtime',{recursive:true});
+await build({entryPoints:['app/schedule-team-editor.tsx'],bundle:true,format:'esm',platform:'node',packages:'external',outfile:'.sites-runtime/schedule-ui-test.mjs'});
+const {ScheduleTeamEditor}=await import('../.sites-runtime/schedule-ui-test.mjs');
+const data={user:{id:'admin',role:'Administrador'},ministries:[{id:'louvor',name:'Louvor'},{id:'midia',name:'Mídia'}],members:[{id:'ana',name:'Ana da equipe',status:'Ativo'},{id:'bruno',name:'Bruno de outro ministério',status:'Ativo'},{id:'caio',name:'Caio inativo',status:'Inativo'}],ministry_members:[{member_id:'ana',ministry_id:'louvor',role_id:'vocal'},{member_id:'bruno',ministry_id:'midia'},{member_id:'caio',ministry_id:'louvor'}],ministry_roles:[{id:'vocal',name:'Vocal',ministry_id:'louvor'},{id:'camera',name:'Câmera',ministry_id:'midia'}]};
+const props={data,ministryId:'louvor',value:[{member_id:'ana',role_id:'vocal'}],onChange:()=>{},onReload:async()=>data};
+let html=renderToStaticMarkup(createElement(ScheduleTeamEditor,props));assert.ok(html.includes('Ana da equipe'));assert.ok(!html.includes('Bruno de outro ministério'));assert.ok(!html.includes('Caio inativo'));assert.match(html,/type="checkbox" checked/);assert.ok(html.includes('Função de Ana da equipe'));assert.ok(html.includes('Vocal'));assert.ok(!html.includes('Câmera'));assert.ok(html.includes('Vincular usuário ao ministério'));
+html=renderToStaticMarkup(createElement(ScheduleTeamEditor,{...props,ministryId:''}));assert.ok(html.includes('Escolha o ministério'));assert.ok(!html.includes('type="checkbox"'));
+html=renderToStaticMarkup(createElement(ScheduleTeamEditor,{...props,data:{...data,members:[],ministry_members:[]},value:[]}));assert.ok(html.includes('ainda não possui integrantes ativos vinculados'));assert.ok(html.includes('Vincular usuário ao ministério'));
+console.log('PASSOU: seleção visível de participantes, função por ministério e orientação para equipe vazia.');

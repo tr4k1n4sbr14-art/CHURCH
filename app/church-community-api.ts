@@ -49,7 +49,7 @@ export async function churchCommunityApi(ctx:any):Promise<Response|null>{
   const ops=[];if(!person.member_id)ops.push(stmt('INSERT INTO members (id,church_id,name,status,joined_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',member,p.church_id,person.name,'Ativo',at.slice(0,10),at,at));
   const elevated=global&&['Líder','Vice-líder'].includes(position)&&!['Administrador','Pastor'].includes(person.role);
   ops.push(stmt("UPDATE profiles SET member_id=?,role=CASE WHEN ?=1 THEN ? WHEN role='Membro' THEN 'Integrante' ELSE role END,ministry_id=CASE WHEN ?=1 THEN ? ELSE ministry_id END,updated_at=? WHERE id=? AND church_id=?",member,elevated?1:0,position,elevated?1:0,mid,at,person.id,p.church_id));
-  ops.push(existing?stmt('UPDATE ministry_members SET role_id=?,position=?,updated_at=? WHERE id=?',role||null,position,at,existing.id):stmt('INSERT INTO ministry_members (id,church_id,ministry_id,member_id,role_id,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),p.church_id,mid,member,role||null,position,at,at),audit(p,'Voluntário vinculado','profiles',person.id,{ministry_id:mid,role_id:role,position}));await db().batch(ops);return json({ok:true});
+  ops.push(existing?stmt('UPDATE ministry_members SET role_id=?,position=?,updated_at=? WHERE id=?',role||null,position,at,existing.id):stmt('INSERT INTO ministry_members (id,church_id,ministry_id,member_id,role_id,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),p.church_id,mid,member,role||null,position,at,at),audit(p,'Voluntário vinculado','profiles',person.id,{ministry_id:mid,role_id:role,position}));await db().batch(ops);return json({ok:true,member_id:member});
  }
  fail('Rota não encontrada.',404);return null;
 }

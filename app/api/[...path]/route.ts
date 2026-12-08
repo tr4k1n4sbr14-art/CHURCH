@@ -1,5 +1,6 @@
 import {churchCommunityApi} from '../../church-community-api';
 import {memberMinistryEditOps} from '../../member-ministry-edit';
+import {scheduleTeamPlan} from '../../schedule-team-save';
 import {pushApi,pushCron,drainPush} from '../../push-api';
 import {whatsappWebhook,whatsappSettingsApi} from '../../whatsapp-webhook';
 import {productApi} from '../../product-api';
@@ -126,7 +127,7 @@ async function accessible(p: Row, t: string, r: Row, write = false) {
     const m = await ministryOf(p, t, r);
     scope(p, m);
 }
-async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', filter==='1=1'?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id,important) VALUES (?,?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null,target.important?1:0)); }
+async function notify(p: Row, title: string, content: string, filter: string, args: any[], target: Row = {}) { const targets = await all('SELECT id FROM profiles WHERE church_id=? AND deleted_at IS NULL AND status=? AND (' + filter + ') AND (role!=? OR ?=1)', p.church_id, 'Ativo', ...args, 'Membro', (filter==='1=1'||target.includeMembers===true)?1:0); return targets.map(t => stmt('INSERT INTO notifications (id,church_id,profile_id,title,content,created_at,updated_at,schedule_id,event_id,important) VALUES (?,?,?,?,?,?,?,?,?,?)', uuid(), p.church_id, t.id, title, content, now(), now(),target.schedule_id||null,target.event_id||null,target.important?1:0)); }
 async function readAccess(p: Row, t: string, r: Row) { if(t==='events'&&!r.ministry_id)return; if(p.role==='Membro'){if(t==='events'&&!r.ministry_id)return;fail('Seu acesso é à comunidade da igreja.',403);} if (t.startsWith('children_') && !canChildren(p))
     fail('Acesso infantil restrito.', 403); const m = await ministryOf(p, t, r); if (!globalRead(p)) {
     const allowed = p.role === 'Integrante' ? !!await one('SELECT id FROM ministry_members WHERE church_id=? AND member_id=? AND ministry_id=? AND deleted_at IS NULL', p.church_id, p.member_id || '', m) : p.ministry_id === m;
@@ -630,16 +631,17 @@ async function handleInner(request: Request) {
             fail('A solicitação deve ser feita pelo próprio integrante.', 403);
         if (t === 'schedule_assignments' && request.method === 'POST')
             vals.status = 'Aguardando confirmação';
-        if (t === 'schedules' && vals.status === 'Publicada' && (!old || old.status === 'Rascunho') && !await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL', p.church_id, id || ''))
-            fail('Salve como rascunho e adicione a equipe antes de publicar.');
         const rid = id || uuid(), at = now(), ops: any[] = [];
+        const teamPlan=t==='schedules'&&request.method!=='DELETE'&&body.schedule_team!==undefined?await scheduleTeamPlan({p,schedule:merged,id:rid,input:body.schedule_team,old,all,one,stmt,fail,at}):null;
+        if(teamPlan)ops.push(...teamPlan.beforeOps);
+        if(t==='schedules'&&request.method!=='DELETE'&&merged.status==='Publicada'&&!teamPlan&&!await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL',p.church_id,rid))fail('Selecione pelo menos um participante para publicar a escala.');
         if(t==='members'&&request.method==='PATCH'&&body.ministry_assignment!==undefined)ops.push(...await memberMinistryEditOps({p,memberId:rid,input:body.ministry_assignment,one,stmt,fail,at}));
         if (request.method === 'DELETE') {
             ops.push(stmt(`UPDATE ${t} SET deleted_at=?,updated_at=? WHERE id=? AND church_id=?`, at, at, rid, p.church_id));
         }
         else if (old) {
             const keys = Object.keys(vals);
-            if (!keys.length&&!ops.length)
+            if (!keys.length&&!ops.length&&!teamPlan)
                 fail('Nenhuma alteração informada.');
             if(keys.length)ops.push(stmt(`UPDATE ${t} SET ${keys.map(k => k + '=?').join(',')},updated_at=? WHERE id=? AND church_id=?`, ...keys.map(k => vals[k]), at, rid, p.church_id));
         }
@@ -659,6 +661,7 @@ async function handleInner(request: Request) {
                 ops.push(stmt('INSERT INTO ministry_members (id,church_id,ministry_id,member_id,role_id,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)', uuid(), p.church_id, body.ministry_id, rid, body.role_id || null, 'Integrante', at, at));
             }
         }
+        if(teamPlan)ops.push(...teamPlan.ops);
         if (t === 'absence_requests' && vals.status === 'Aprovada' && request.method === 'PATCH')
             ops.push(stmt('UPDATE schedule_assignments SET status=?,updated_at=? WHERE church_id=? AND schedule_id=? AND member_id=? AND deleted_at IS NULL', 'Não poderá comparecer', at, p.church_id, merged.schedule_id, merged.member_id));
         if (t === 'attendance' && request.method !== 'DELETE')
@@ -668,7 +671,7 @@ async function handleInner(request: Request) {
         ops.push(audit(p, request.method === 'DELETE' ? 'Desativado' : old ? 'Atualizado' : 'Criado', t, rid, { before: old ? Object.fromEntries(Object.keys(vals).filter(k => k !== 'password_hash').map(k => [k, old[k]])) : null, after: Object.fromEntries(Object.entries(vals).filter(([k]) => !['password_hash', 'photo'].includes(k))) }));
         if (request.method !== 'DELETE') {
             if (t === 'schedules' && merged.status === 'Publicada')
-                ops.push(...await notify(p, old ? 'Escala atualizada' : 'Nova escala publicada', merged.title, 'member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)', [rid],{schedule_id:rid}));
+                ops.push(...await notify(p, old ? 'Escala atualizada' : 'Nova escala publicada', merged.title, teamPlan?'member_id IN ('+teamPlan.memberIds.map(()=>'?').join(',')+')':'member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)',teamPlan?teamPlan.memberIds:[rid],{schedule_id:rid,includeMembers:!!teamPlan}));
             if (t === 'schedule_assignments' && (ownAssignment || (await ownRow(p, 'schedules', merged.schedule_id)).status === 'Publicada'))
                 ops.push(...await notify(p, ownAssignment ? 'Resposta de escala' : 'Você foi escalado', ownAssignment ? `${p.name}: ${vals.status}` : 'Consulte suas próximas escalas.', ownAssignment ? 'role=? OR ministry_id=?' : 'member_id=?', ownAssignment ? ['Administrador', mid] : [merged.member_id],{schedule_id:merged.schedule_id}));
             if (t === 'events')
