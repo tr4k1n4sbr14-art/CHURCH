@@ -1,3 +1,4 @@
+import {ensureWeeklyWorship} from './weekly-worship';
 type Row=Record<string,any>;
 export function pixPayload(key:string,name:string,city:string){
  const field=(id:string,v:string)=>id+String(new TextEncoder().encode(v).length).padStart(2,'0')+v;
@@ -11,7 +12,15 @@ export async function churchCommunityApi(ctx:any):Promise<Response|null>{
  const text=(k:string,max=250)=>String(body[k]??'').trim().slice(0,max),url=(k:string)=>{const value=text(k,2000);if(!value)return '';try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)fail('Use um link HTTPS válido.');return u.href;}catch{fail('Use um link HTTPS válido.');}};
  const get=async(table:string,key:string)=>{const r=await one(`SELECT * FROM ${table} WHERE id=? AND church_id=? AND deleted_at IS NULL`,key,p.church_id);if(!r)fail('Registro não encontrado.',404);return r;};
  const media=global||!!(leader&&await one("SELECT id FROM ministries WHERE id=? AND church_id=? AND name IN ('Mídia','Midia') AND deleted_at IS NULL",p.ministry_id,p.church_id))||!!(p.role!=='Membro'&&p.member_id&&await one("SELECT mm.id FROM ministry_members mm JOIN ministries m ON m.id=mm.ministry_id AND m.church_id=mm.church_id WHERE mm.church_id=? AND mm.member_id=? AND m.name IN ('Mídia','Midia') AND mm.deleted_at IS NULL AND m.deleted_at IS NULL",p.church_id,p.member_id));
- if(kind==='worship'&&request.method==='GET')return json({can_manage:media,events:await all("SELECT e.*,b.url,b.recording_url,b.cover_url,b.message_title,b.preacher,b.state,CASE WHEN s.id IS NULL THEN 0 ELSE 1 END AS saved FROM events e LEFT JOIN worship_broadcasts b ON b.event_id=e.id AND b.church_id=e.church_id AND b.deleted_at IS NULL LEFT JOIN worship_saved s ON s.event_id=e.id AND s.church_id=e.church_id AND s.profile_id=? AND s.deleted_at IS NULL WHERE e.church_id=? AND e.type='Culto' AND e.ministry_id IS NULL AND e.deleted_at IS NULL ORDER BY e.start_at DESC",p.id,p.church_id)});
+ if(kind==='worship-settings'&&request.method==='POST'){
+  if(!global)fail('Somente Administrador ou Pastor configura os cultos semanais.',403);
+  const channel=url('channel_url');let parsed:URL;try{parsed=new URL(channel||'');}catch{return fail('Informe o canal do YouTube.');}
+  if(!['youtube.com','www.youtube.com'].includes(parsed.hostname)||!new RegExp('^/@[A-Za-z0-9_-]+/?$').test(parsed.pathname))fail('Informe o endereço do canal do YouTube.');
+  const canonical=parsed.origin+(parsed.pathname.endsWith('/')?parsed.pathname.slice(0,-1):parsed.pathname);
+  await db().batch([stmt('INSERT INTO worship_schedule_settings (id,church_id,channel_url,location,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(church_id) DO UPDATE SET channel_url=excluded.channel_url,location=excluded.location,enabled=excluded.enabled,updated_at=excluded.updated_at',crypto.randomUUID(),p.church_id,canonical,text('location',500),body.enabled?1:0,at,at),audit(p,'Agenda semanal de cultos atualizada','worship_schedule_settings',p.church_id,{enabled:!!body.enabled})]);
+  await ensureWeeklyWorship(p.church_id,{one,all,stmt,db});return json({ok:true});
+ }
+ if(kind==='worship'&&request.method==='GET')return json({can_manage:media,can_configure:global,settings:await ensureWeeklyWorship(p.church_id,{one,all,stmt,db}),events:await all("SELECT e.*,b.url,b.recording_url,b.cover_url,b.message_title,b.preacher,b.state,CASE WHEN s.id IS NULL THEN 0 ELSE 1 END AS saved FROM events e LEFT JOIN worship_broadcasts b ON b.event_id=e.id AND b.church_id=e.church_id AND b.deleted_at IS NULL LEFT JOIN worship_saved s ON s.event_id=e.id AND s.church_id=e.church_id AND s.profile_id=? AND s.deleted_at IS NULL WHERE e.church_id=? AND e.type='Culto' AND e.ministry_id IS NULL AND e.deleted_at IS NULL ORDER BY e.start_at DESC",p.id,p.church_id)});
  if(kind==='worship'&&request.method==='POST'){
   if(!media)fail('Acesso da equipe de Mídia.',403);const event=await get('events',id);if(event.type!=='Culto'||event.ministry_id)fail('Selecione um culto público do calendário.');
   const previous=await one('SELECT * FROM worship_broadcasts WHERE church_id=? AND event_id=? AND deleted_at IS NULL',p.church_id,id);for(const key of ['url','recording_url','cover_url','message_title','preacher'])if(body[key]===undefined)body[key]=previous?.[key]||'';

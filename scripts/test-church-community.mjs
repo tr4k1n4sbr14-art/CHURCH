@@ -36,5 +36,14 @@ export async function testChurchCommunity({call,assert:base,ac,pc,lc,mc,louvor,m
  await call(prefix+'pledges/'+q.id,'PATCH',{status:'Entregue'},cookie,403);await call(prefix+'pledges/'+q.id,'PATCH',{status:'Cancelado'},mc,403);await call(prefix+'pledges/'+q.id,'PATCH',{status:'Entregue'},pc);s=await call(prefix+'solidarity','GET',undefined,cookie);assert.equal(s.items.find(i=>i.id===item.id).delivered,3);assert.equal(s.items.find(i=>i.id===item.id).promised,0);await call(prefix+'pledges/'+q.id,'PATCH',{status:'Entregue'},ac,409);
  await call(prefix+'pledges','POST',{item_id:item.id,quantity:2},cookie);s=await call(prefix+'solidarity','GET',undefined,cookie);const cancel=s.pledges.find(q=>q.status==='Prometido');await call(prefix+'pledges/'+cancel.id,'PATCH',{status:'Cancelado'},cookie);assert.equal((await call(prefix+'solidarity','GET',undefined,cookie)).items.find(i=>i.id===item.id).promised,0);
  await call(prefix+'campaigns/'+campaign.id,'POST',{title:'Cesta piloto',status:'Encerrada'},pc);await call(prefix+'pledges','POST',{item_id:item.id,quantity:1},cookie,409);
+ const weeklyConfig={enabled:true,channel_url:'https://www.youtube.com/@familiaigreja-o8t?si=tracking',location:'Rua de teste'};
+ await call(prefix+'worship-settings','POST',weeklyConfig,mc,403);await call(prefix+'worship-settings','POST',weeklyConfig,lc,403);
+ await call(prefix+'worship-settings','POST',{...weeklyConfig,channel_url:'https://example.test/@fake'},ac,400);
+ await call(prefix+'worship-settings','POST',weeklyConfig,pc);
+ let weekly=await call(prefix+'worship','GET',undefined,mc);const dates=weekly.events.filter(e=>e.id.startsWith('weekly:'));assert.ok(dates.length>=24);assert.equal(weekly.settings.channel_url,'https://www.youtube.com/@familiaigreja-o8t');
+ for(const e of dates){const local=new Date(Date.parse(e.start_at)-4*3600000);assert.equal(local.getUTCDay(),e.title==='QUARTA PROFÉTICA'?3:0);assert.equal(local.getUTCHours(),19);assert.equal(local.getUTCMinutes(),e.title==='QUARTA PROFÉTICA'?30:0);assert.equal(e.location,'Rua de teste');}
+ await call(prefix+'worship-settings','POST',weeklyConfig,ac);weekly=await call(prefix+'worship','GET',undefined,mc);assert.equal(weekly.events.filter(e=>e.id.startsWith('weekly:')).length,dates.length);
+ const weeklyId=dates[0].id;await call('events/'+weeklyId,'DELETE',{},ac);weekly=await call(prefix+'worship','GET',undefined,mc);assert.ok(!weekly.events.some(e=>e.id===weeklyId));
+ const memberAgenda=await call('boot','GET',undefined,mc);assert.ok(memberAgenda.events.some(e=>e.id.startsWith('weekly:')));
  return n;
 }

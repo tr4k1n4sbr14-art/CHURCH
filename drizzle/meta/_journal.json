@@ -141,6 +141,13 @@
       "when": 1796689076819,
       "tag": "0019_little_power_pack",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796835114258,
+      "tag": "0020_dazzling_kinsey_walden",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import {ensureWeeklyWorship} from '../../weekly-worship';
 import {churchCommunityApi} from '../../church-community-api';
 import {memberMinistryEditOps} from '../../member-ministry-edit';
 import {scheduleTeamPlan} from '../../schedule-team-save';
@@ -140,6 +141,7 @@ async function readAccess(p: Row, t: string, r: Row) { if(t==='events'&&!r.minis
 } if (t === 'library_materials' && !manages(p) && r.status !== 'Publicado')
     fail('Material ainda não publicado.', 403); }
 async function boot(p: Row) {
+    await ensureWeeklyWorship(p.church_id,{one,all,stmt,db});
     const church = await one('SELECT * FROM churches WHERE id=?', p.church_id);
     if(p.role==='Membro')return memberBoot(p,fields,all,church);
     const memberships = await all('SELECT * FROM ministry_members WHERE church_id=? AND deleted_at IS NULL', p.church_id);
