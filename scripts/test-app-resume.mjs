@@ -1,0 +1,22 @@
+import {build} from 'esbuild';
+import assert from 'node:assert/strict';
+await build({entryPoints:['app/app-progress.tsx'],outfile:'.sites-runtime/progress-test.mjs',bundle:true,platform:'node',format:'esm',external:['react']});
+await build({entryPoints:['app/client-requests.ts'],outfile:'.sites-runtime/requests-test.mjs',bundle:true,platform:'node',format:'esm'});
+const values={};globalThis.localStorage={getItem:k=>values[k]??null,setItem:(k,v)=>{values[k]=String(v);},removeItem:k=>{delete values[k];}};
+// Expose enumerable keys, as a real Storage does, for logout cleanup.
+globalThis.localStorage=new Proxy(globalThis.localStorage,{ownKeys:()=>Object.keys(values),getOwnPropertyDescriptor:()=>({enumerable:true,configurable:true})});
+const p=await import('../.sites-runtime/progress-test.mjs');
+p.writeProgress('church:A','navigation',{page:'events'});
+assert.equal(p.readProgress('church:A','navigation').page,'events');assert.equal(p.readProgress('church:B','navigation'),undefined);
+p.writeProgress('church:A','draft:events:new',{title:'Rascunho A'});p.clearProgress('church:A');assert.equal(p.readProgress('church:A','draft:events:new'),undefined);
+p.writeProgress('church:A','navigation',{page:'events'});const key=Object.keys(values)[0],expired=JSON.parse(values[key]);expired.expires=Date.now()-1;values[key]=JSON.stringify(expired);assert.equal(p.readProgress('church:A','navigation'),undefined);
+assert.equal(p.safeDraft('profiles',{password:'secret'}),undefined);assert.equal(p.safeDraft('members',{name:'Private person'}),undefined);assert.equal(p.safeDraft('admin_fiscal_settings',{certificate:'private'}),undefined);
+assert.deepEqual(p.safeDraft('events',{title:'Culto',password:'secret',phone:'private',token:'secret',photo:'private'}),{title:'Culto'});
+const c=await import('../.sites-runtime/requests-test.mjs');let calls=0;
+globalThis.fetch=async()=>{calls++;return Response.json({number:calls});};
+c.setRequestAccount('church:A');const results=await Promise.all([c.sessionFetch('/api/experience/overview'),c.sessionFetch('/api/experience/overview')]);assert.equal(calls,1);assert.deepEqual(await results[0].json(),await results[1].json());
+await c.sessionFetch('/api/experience/overview');assert.equal(calls,1);
+c.setRequestAccount('church:B');await c.sessionFetch('/api/experience/overview');assert.equal(calls,2);
+await c.sessionFetch('/api/experience/groups',{method:'POST'});await c.sessionFetch('/api/experience/overview');assert.equal(calls,4);
+c.resetRequests();let finish;globalThis.fetch=()=>new Promise(resolve=>{finish=resolve;});const stale=c.sessionFetch('/api/experience/overview');c.setRequestAccount('church:A');finish(Response.json({private:'B'}));await assert.rejects(stale,/sessão mudou/);
+console.log('PASSOU: isolamento A/B, expiração local, limpeza no logout, exclusão de segredos e cache sem respostas de outra conta.');

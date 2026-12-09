@@ -1,4 +1,6 @@
 'use client';
+import {useProgressState} from './app-progress';
+
 import {ministryIconList} from './module-icons';
 import {ChildrenReception,MinistryPreparation} from './ministry-improvements';
 import { useEffect, useState } from 'react';
@@ -45,7 +47,7 @@ function ResourceList({ resource, rows, data, manage, actions, defaults = {} }: 
     manage: boolean;
     actions: Actions;
     defaults?: Row;
-}) { const [search, setSearch] = useState(''), [category, setCategory] = useState(''); useEffect(() => { setSearch(''); setCategory(''); }, [resource]); const c = catalog[resource]; if (!c)
+}) { const [search, setSearch] = useProgressState('resource:'+resource+':'+(defaults.ministry_id||'')+':search',''), [category, setCategory] = useProgressState('resource:'+resource+':'+(defaults.ministry_id||'')+':category',''); const c = catalog[resource]; if (!c)
     return null; const records = rows.filter(r => (!search || [r.name, r.title, r.artist, r.music, r.theme, r.category, display(data, 'song_id', r.song_id)].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR'))) && (!category || r.category === category)); return <>{resource==='children_visits'&&<ChildrenReception rows={rows} data={data} actions={actions} manage={manage}/>}<section className="panel resource-panel"><div className="panel-title"><div><h2>{c.title}</h2><p>{c.description}</p></div>{manage && <button className="btn primary small" onClick={() => actions.create(resource, defaults)}><Plus size={15}/>{resource==='library_materials'?'Adicionar arquivo ou link':'Adicionar '+c.singular}</button>}</div><div className="filters"><div className="input-icon"><Search size={15}/><input aria-label={'Pesquisar ' + c.title} placeholder="Pesquisar na biblioteca…" value={search} onChange={e => setSearch(e.target.value)}/></div>{resource === 'library_materials' && <select aria-label="Categoria dos materiais" value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as categorias</option>{Array.from(new Set(rows.map(r => r.category))).map(v => <option key={v}>{v}</option>)}</select>}<span className="filter-count">{records.length} registros</span></div>{records.length ? <div className="table-scroll"><table><thead><tr>{c.columns.map(k => <th key={k}>{labels[k] || k}</th>)}<th>Detalhes</th></tr></thead><tbody>{records.map(r => <tr key={r.id}>{c.columns.map((k, i) => <td key={k}>{i === 0 ? <button className="cell-primary" onClick={() => actions.open(resource, r)}>{display(data, k, r[k])}</button> : k === 'done' ? <span className={'task-state ' + (r.done ? 'complete' : '')}>{r.done ? 'Concluído' : 'Pendente'}</span> : display(data, k, r[k])}</td>)}<td><button className="icon-btn" aria-label={'Abrir ' + (r.title || r.name || c.singular)} onClick={() => actions.open(resource, r)}><ArrowUpRight size={17}/></button></td></tr>)}</tbody></table></div> : <div className="workspace-empty"><BookOpen size={27}/><h3>{search ? 'Nenhum resultado encontrado' : 'Seu acervo começa aqui'}</h3><p>{search ? 'Ajuste a pesquisa ou a categoria.' : `Os registros de ${c.title.toLocaleLowerCase('pt-BR')} aparecerão aqui.`}</p></div>}</section></>; }
 export function MinistryWorkspace({ data, ministryId, manage, childrenAccess, actions, onBack, initialSection="overview",onSectionChange }: {
     data: Row;
@@ -57,7 +59,7 @@ export function MinistryWorkspace({ data, ministryId, manage, childrenAccess, ac
     actions: Actions;
     onBack: () => void;
 }) {
-    const [tab, setTab] = useState('overview'), [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+    const [tab, setTab] = useState('overview'), [month, setMonth] = useProgressState('ministry:'+ministryId+':month',new Date().toISOString().slice(0, 7));
     useEffect(() => setTab(initialSection), [ministryId,initialSection]);
     const ministry = data.ministries.find((m: Row) => m.id === ministryId);
     if (!ministry)

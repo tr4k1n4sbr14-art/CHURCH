@@ -39,7 +39,10 @@ function passwordCheck(v: any) {
     if (typeof v !== 'string' || v.length < 12 || v.length > 128)
         fail('A senha deve ter entre 12 e 128 caracteres.');
 }
-async function session(p: Row, request: Request) { const token = uuid() + uuid(); await stmt('INSERT INTO sessions (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, p.id, new Date(Date.now() + 43200000).toISOString(), now()).run(); const res = json({ user: safe(p) }); res.headers.set('Set-Cookie', `church_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`); return res; }
+const SESSION_DAYS=30, SESSION_ABSOLUTE_DAYS=90;
+const sessionCookies=new WeakMap<Request,string>();
+const sessionCookie=(token:string,request:Request,seconds:number)=>`church_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${seconds}${new URL(request.url).protocol==='https:'?'; Secure':''}`;
+async function session(p: Row, request: Request) { const token = uuid() + uuid(); await stmt('INSERT INTO sessions (id,church_id,profile_id,expires_at,created_at) VALUES (?,?,?,?,?)', await hash(token), p.church_id, p.id, new Date(Date.now() + SESSION_DAYS*86400000).toISOString(), now()).run(); const res = json({ user: safe(p) }); res.headers.set('Set-Cookie', sessionCookie(token,request,SESSION_DAYS*86400)); return res; }
 async function throttle(key:string,limit:number){
  const id=await hash('security:'+key),at=Date.now();
  await stmt('INSERT INTO auth_attempts (id,attempts,until) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until<? THEN 1 ELSE attempts+1 END,until=CASE WHEN until<? THEN ? ELSE until END',id,at+900000,at,at,at+900000).run();
@@ -54,9 +57,18 @@ async function auth(request: Request) {
     const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1];
     if (!token)
         fail('Entre para continuar.', 401);
-    const p = await one('SELECT p.* FROM sessions s JOIN profiles p ON p.id=s.profile_id AND p.church_id=s.church_id WHERE s.id=? AND s.expires_at>? AND p.status=? AND p.deleted_at IS NULL', await hash(token), now(), 'Ativo');
+    const p = await one('SELECT p.*,s.expires_at AS session_expires,s.created_at AS session_created FROM sessions s JOIN profiles p ON p.id=s.profile_id AND p.church_id=s.church_id WHERE s.id=? AND s.expires_at>? AND p.status=? AND p.deleted_at IS NULL', await hash(token), now(), 'Ativo');
     if (!p)
         fail('Sua sessão expirou. Entre novamente.', 401);
+    const absolute=Date.parse(p.session_created)+SESSION_ABSOLUTE_DAYS*86400000;
+    if(absolute<=Date.now())fail('Sua sessão expirou. Entre novamente.',401);
+    if(Date.parse(p.session_expires)-Date.now()<7*86400000){
+        const expires=Math.min(Date.now()+SESSION_DAYS*86400000,absolute);
+        const result=await stmt('UPDATE sessions SET expires_at=? WHERE id=? AND expires_at>?',new Date(expires).toISOString(),await hash(token),now()).run();
+        if(!result.meta.changes)fail('Sua sessão foi encerrada.',401);
+        sessionCookies.set(request,sessionCookie(token,request,Math.floor((expires-Date.now())/1000)));
+    }
+    delete p.session_expires;delete p.session_created;
     p.permissions = JSON.parse(p.permissions || '{}');
     p.demo=p.church_id===DEMO_CHURCH;
     return p;
@@ -149,6 +161,8 @@ async function boot(p: Row) {
     const allowed = globalRead(p) ? null : p.role === 'Integrante' ? mine : [p.ministry_id].filter(Boolean);
     const inScope = (m: any) => allowed === null || allowed.includes(m);
     const data: Row = { user: safe(p), church };
+    const prefetched:Record<string,Row[]>=Object.fromEntries(await Promise.all(Object.keys(fields).filter(t=>!['profiles','ministry_members','members'].includes(t)&&!(t.startsWith('children_')&&!canChildren(p))&&!(p.role==='Integrante'&&['meeting_minutes','meetings','meeting_attendees','ministry_resources'].includes(t))).map(async t=>[t,await all(`SELECT * FROM ${t} WHERE church_id=? AND deleted_at IS NULL`,p.church_id)])));
+    const bootMinistry=(r:Row):any=>r.ministry_id||(r.schedule_id?prefetched.schedules?.find(s=>s.id===r.schedule_id)?.ministry_id:r.class_id?prefetched.children_classes?.find(c=>c.id===r.class_id)?.ministry_id:r.enrollment_id?bootMinistry(prefetched.children_enrollments?.find(e=>e.id===r.enrollment_id)||{}):null);
     for (const t of Object.keys(fields)) {
         if (t === 'profiles') {
             data[t] = globalRead(p) ? (await all('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL', p.church_id)) : [];
@@ -178,13 +192,13 @@ async function boot(p: Row) {
             data[t] = [];
             continue;
         }
-        let rows = await all(`SELECT * FROM ${t} WHERE church_id=? AND deleted_at IS NULL`, p.church_id);
+        let rows = prefetched[t] || [];
         if (specialFields[t]) {
             const scoped = [];
             for (const r of rows) {
                 let m;
                 try {
-                    m = await ministryOf(p, t, r);
+                    m = bootMinistry(r);
                 }
                 catch {
                     continue;
@@ -334,6 +348,7 @@ async function handleInner(request: Request) {
         if(faith)return faith;
         const experience = await experienceApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,audit});
         if (experience) return experience;
+        if(action==='auth/session'&&request.method==='GET')return json({user:safe(p)});
         if (action === 'boot' && request.method === 'GET'){await administrativeReminders(p,all,stmt,db);return json(await boot(p));}
         if (action === 'auth/logout' && request.method === 'POST') {
             const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1] || '';
@@ -713,5 +728,5 @@ async function handleInner(request: Request) {
         return json({ error: 'Não foi possível concluir. Tente novamente ou contate o administrador.' }, 500);
     }
 }
-async function handle(request:Request){const result=await handleInner(request);const action=new URL(request.url).pathname;if(result.ok&&(request.method!=='GET'||action==='/api/boot')&&!['/api/push/dispatch','/api/whatsapp/webhook'].includes(action)){waitUntil(drainPush({env,all,one,stmt,db}).catch(()=>{}));}return result;}
+async function handle(request:Request){const result=await handleInner(request);const renewed=sessionCookies.get(request);if(renewed&&!result.headers.has('Set-Cookie'))result.headers.set('Set-Cookie',renewed);const action=new URL(request.url).pathname;if(result.ok&&(request.method!=='GET'||action==='/api/boot')&&!['/api/push/dispatch','/api/whatsapp/webhook'].includes(action)){waitUntil(drainPush({env,all,one,stmt,db}).catch(()=>{}));}return result;}
 export const GET = handle, POST = handle, PATCH = handle, DELETE = handle;

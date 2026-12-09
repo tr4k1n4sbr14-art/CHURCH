@@ -1,4 +1,6 @@
 'use client';
+import {useProgressState} from './app-progress';
+
 import { useState } from 'react';
 import { CalendarDays, Clock, MapPin, Users, ArrowUpRight, Music, Camera, Sparkles, Baby, HandHeart, Plus, Paperclip, CheckCheck, ChevronRight, Search } from 'lucide-react';
 type Row = Record<string, any>;
@@ -11,7 +13,7 @@ export function SchedulePipeline({ data, rows, onOpen, onCreate, manage }: {
     onCreate: (defaults: Row) => void;
     manage: boolean;
 }) {
-    const [group, setGroup] = useState('ministry'), [from, setFrom] = useState(''), [to, setTo] = useState(''), [onlyMine, setOnlyMine] = useState(false);
+    const [group, setGroup] = useProgressState('pipeline:group','ministry'), [from, setFrom] = useProgressState('pipeline:from',''), [to, setTo] = useProgressState('pipeline:to',''), [onlyMine, setOnlyMine] = useProgressState('pipeline:mine',false);
     const assignments: Row[] = data.schedule_assignments || [];
     const summary = (s: Row) => data.schedule_summary?.find((x: Row) => x.schedule_id === s.id) || { total: assignments.filter(a => a.schedule_id === s.id).length, confirmed: assignments.filter(a => a.schedule_id === s.id && ['Confirmado', 'Presente'].includes(a.status)).length, pending: assignments.filter(a => a.schedule_id === s.id && a.status === 'Aguardando confirmação').length, unavailable: assignments.filter(a => a.schedule_id === s.id && a.status === 'Não poderá comparecer').length };
     const stage = (s: Row) => s.status === 'Concluída' ? 3 : s.status === 'Rascunho' ? 0 : summary(s).total > 0 && summary(s).confirmed === summary(s).total ? 2 : 1;
