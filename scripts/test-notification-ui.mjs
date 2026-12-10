@@ -1,0 +1,12 @@
+import {build} from 'esbuild';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import assert from 'node:assert/strict';
+await build({entryPoints:['app/commitments.tsx'],outfile:'.sites-runtime/notification-ui.mjs',bundle:true,platform:'node',format:'esm',external:['react','react-dom','lucide-react']});
+const {NotificationInbox}=await import('../.sites-runtime/notification-ui.mjs');
+const data={user:{member_id:'person'},schedules:[{id:'scale',title:'Escala',status:'Publicada',start_at:new Date(Date.now()+86400000).toISOString()}],events:[],schedule_assignments:[{id:'assignment',schedule_id:'scale',member_id:'person',status:'Aguardando confirmação'}],notifications:[{id:'notice',schedule_id:'scale',title:'Convite',created_at:new Date().toISOString()}]};
+const render=()=>renderToStaticMarkup(createElement(NotificationInbox,{data,busy:false,mutate:async()=>{},open:()=>{},go:()=>{}}));
+let html=render();assert.ok(html.includes('Confirmar presença'));assert.ok(html.includes('Não poderei participar'));
+data.schedule_assignments[0].status='Confirmado';html=render();assert.ok(!html.includes('Confirmar presença'));assert.ok(!html.includes('Não poderei participar'));
+data.notifications=[{id:'bible-day:person:2032-06-15',title:'Bíblia diária',created_at:new Date().toISOString()}];html=render();assert.ok(html.includes('Abrir Bíblia diária'));
+console.log('PASSOU: confirmar/recusar no convite, ausência de pedido após confirmação e acesso à Bíblia diária.');

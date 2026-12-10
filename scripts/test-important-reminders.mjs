@@ -1,0 +1,33 @@
+import {build} from 'esbuild';
+export async function testImportantReminders({call,assert:base,ac,db}){
+ let checks=0;const assert=new Proxy(base,{get(t,k){const fn=t[k];return typeof fn==='function'?(...args)=>{checks++;return fn.apply(t,args);}:fn;}});db.exec('DELETE FROM auth_attempts');
+ await build({entryPoints:['app/notification-reminders.ts'],outfile:'.sites-runtime/reminders-test.mjs',bundle:true,platform:'node',format:'esm'});
+ const {importantReminders,reminderStillRelevant,notificationKind}=await import('../.sites-runtime/reminders-test.mjs');
+ const storage=globalThis.__churchTestEnv.DB,all=async(sql,...args)=>(await storage.prepare(sql).bind(...args).all()).results,one=async(sql,...args)=>(await all(sql,...args))[0],ctx={all,one,stmt:(sql,...args)=>storage.prepare(sql).bind(...args),db:()=>storage};
+ const reader=await call('auth/register','POST',{name:'Leitor QA avisos',email:'reader-reminders@example.test',password:'Leitor-Reminders-Teste-123!',birth_date:'1990-01-01'});
+ const done=await call('auth/register','POST',{name:'Leitura concluída QA',email:'read-reminders@example.test',password:'Leitor-Reminders-Teste-123!',birth_date:'1990-01-01'});
+ const boot=await call('boot','GET',undefined,ac),ministry=boot.ministries[0];
+ await call('church-community/volunteers','POST',{profile_id:reader.user.id,ministry_id:ministry.id},ac);
+ const today=new Date('2032-06-15T11:00:00.000Z'),tomorrow=new Date('2032-06-16T11:00:00.000Z');
+ const event=await call('events','POST',{title:'Culto QA lembrete amanhã',type:'Culto',start_at:'2032-06-16T23:00:00.000Z'},ac);
+ const scopeEvent=await call('events','POST',{title:'Evento ministerial restrito QA',type:'Evento',ministry_id:ministry.id,start_at:'2032-06-16T22:00:00.000Z'},ac);
+ const scale=await call('schedules','POST',{title:'Escala QA lembretes',ministry_id:ministry.id,start_at:'2032-06-16T23:00:00.000Z',status:'Publicada',schedule_team:[{member_id:reader.user.member_id}]},ac);
+ db.prepare('INSERT INTO faith_readings (id,church_id,profile_id,reading_date,reference,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('read-reminder-qa','church',done.user.id,'2032-06-15','Leitura QA',today.toISOString(),today.toISOString());
+ await importantReminders(ctx,new Date('2032-06-15T10:59:00.000Z'));assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE profile_id=? AND id LIKE 'bible-day:%'").get(reader.user.id).n,0);
+ await importantReminders(ctx,today);
+ const before=await all('SELECT * FROM notifications WHERE profile_id=? AND id LIKE ?',reader.user.id,'%reminder:%');
+ assert.equal(before.filter(n=>n.event_id===event.id).length,1);assert.ok(before.some(n=>n.schedule_id===scale.id&&n.title==='Confirme sua participação na escala'));
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE profile_id=? AND id=?").get(reader.user.id,'bible-day:'+reader.user.id+':2032-06-15').n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE profile_id=? AND id LIKE 'bible-day:%'").get(done.user.id).n,0);
+ assert.ok(!before.some(n=>n.event_id===scopeEvent.id));
+ const count=db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE profile_id=?').get(reader.user.id).n;await importantReminders(ctx,today);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE profile_id=?').get(reader.user.id).n,count);
+ await importantReminders(ctx,tomorrow);const after=await all('SELECT * FROM notifications WHERE profile_id=? AND event_id=? AND id LIKE ?',reader.user.id,event.id,'event-reminder:%');assert.equal(after.length,2);assert.ok(after.some(n=>n.title==='O culto é hoje'));assert.ok(after.some(n=>n.title==='Amanhã temos culto'));
+ const pending=(await all('SELECT * FROM notifications WHERE profile_id=? AND schedule_id=? AND id LIKE ?',reader.user.id,scale.id,'schedule-reminder:%'))[0];
+ const profile=await one('SELECT * FROM profiles WHERE id=?',reader.user.id);assert.equal(await reminderStillRelevant(pending,profile,one,today),true);
+ db.prepare("UPDATE schedule_assignments SET status='Confirmado' WHERE schedule_id=?").run(scale.id);assert.equal(await reminderStillRelevant(pending,profile,one,today),false);
+ db.prepare("UPDATE schedule_assignments SET status='Não poderá comparecer' WHERE schedule_id=?").run(scale.id);await importantReminders(ctx,tomorrow);assert.equal(await reminderStillRelevant(pending,profile,one,today),false);
+ const bible=await one('SELECT * FROM notifications WHERE id=?','bible-day:'+reader.user.id+':2032-06-15');assert.equal(notificationKind(bible),'bible');assert.equal(await reminderStillRelevant(bible,profile,one,today),true);assert.equal(await reminderStillRelevant(bible,profile,one,tomorrow),false);
+ db.prepare('INSERT INTO faith_readings (id,church_id,profile_id,reading_date,reference,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('read-reminder-qa-later','church',reader.user.id,'2032-06-15','Leitura QA',today.toISOString(),today.toISOString());assert.equal(await reminderStillRelevant(bible,profile,one,today),false);
+ const notice=after[0];db.prepare('UPDATE events SET deleted_at=? WHERE id=?').run(today.toISOString(),event.id);assert.equal(await reminderStillRelevant(notice,profile,one,today),false);
+ return checks;
+}

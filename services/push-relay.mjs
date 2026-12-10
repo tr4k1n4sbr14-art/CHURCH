@@ -10,7 +10,8 @@ export async function sendPushBatch(body,env,{send=webpush.sendNotification.bind
  for(let i=0;i<body.deliveries.length;i+=5)await Promise.all(body.deliveries.slice(i,i+5).map(async item=>{
   if(typeof item.id!=='string'||item.id.length>250||!pushDestination(item.subscription?.endpoint)||typeof item.subscription?.keys?.p256dh!=='string'||typeof item.subscription?.keys?.auth!=='string'){results.push({id:item.id,status:400});return;}
   // Never forward financial, children's or devotional data to a lock screen.
-  const payload=JSON.stringify({title:'FAMILIA IGREJA',body:'Você tem um aviso importante. Abra o app para consultar os detalhes.',url:'/?page=notifications',tag:String(item.payload?.tag||item.id).slice(0,150)});
+  const kind=['bible','schedule','event'].includes(item.payload?.kind)?item.payload.kind:'important';
+  const payload=JSON.stringify({kind,tag:String(item.payload?.tag||item.id).slice(0,150)});
   try{const result=await send(item.subscription,payload,{TTL:86400,urgency:'high',contentEncoding:'aes128gcm',timeout:5000,vapidDetails:{subject:'https://familiaigreja-eta.vercel.app',publicKey:env.PUSH_VAPID_PUBLIC_KEY,privateKey:env.PUSH_VAPID_PRIVATE_KEY}});results.push({id:item.id,status:result.statusCode||201});}catch(error){results.push({id:item.id,status:Number(error.statusCode)||503});}
  }));
  return {results};

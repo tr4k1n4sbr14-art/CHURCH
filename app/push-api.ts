@@ -1,3 +1,4 @@
+import {importantReminders,notificationKind,reminderStillRelevant} from './notification-reminders';
 import {constantTimeEqual} from './auth-security';
 type Row=Record<string,any>;
 const encoder=new TextEncoder(),hex=(b:ArrayBuffer)=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
@@ -12,10 +13,10 @@ export async function dispatchPush({env,all,one,stmt,db}:any){
  const queue:Row[]=await all("SELECT * FROM push_outbox WHERE status='pending' AND next_attempt_at<=? AND attempts<6 ORDER BY created_at LIMIT 20",at);
  const deliveries=[];
  for(const item of queue){
-  const sub=await one('SELECT * FROM push_subscriptions WHERE id=?',item.subscription_id),notification=await one('SELECT * FROM notifications WHERE id=? AND church_id=?',item.notification_id,item.church_id),profile=await one("SELECT id,status,deleted_at FROM profiles WHERE id=? AND church_id=?",item.profile_id,item.church_id);
-  if(!sub||!sub.active||sub.profile_id!==item.profile_id||!notification||notification.deleted_at||notification.read_at||!profile||profile.status!=='Ativo'||profile.deleted_at){await stmt("UPDATE push_outbox SET status='cancelled',updated_at=? WHERE id=?",at,item.id).run();continue;}
+  const sub=await one('SELECT * FROM push_subscriptions WHERE id=?',item.subscription_id),notification=await one('SELECT * FROM notifications WHERE id=? AND church_id=?',item.notification_id,item.church_id),profile=await one("SELECT id,status,role,member_id,ministry_id,deleted_at FROM profiles WHERE id=? AND church_id=?",item.profile_id,item.church_id);
+  if(!sub||!sub.active||sub.profile_id!==item.profile_id||!notification||notification.deleted_at||notification.read_at||!profile||profile.status!=='Ativo'||profile.deleted_at||!await reminderStillRelevant(notification,profile,one)){await stmt("UPDATE push_outbox SET status='cancelled',updated_at=? WHERE id=?",at,item.id).run();continue;}
   const claimed=await stmt("UPDATE push_outbox SET status='sending',locked_until=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='pending'",lockUntil,at,item.id).run();if(!claimed.meta.changes)continue;
-  deliveries.push({id:item.id,subscription:JSON.parse(sub.subscription),payload:{title:'FAMILIA IGREJA',body:'Você tem um aviso importante. Abra o app para consultar os detalhes.',url:'/?page=notifications',tag:notification.id}});
+  deliveries.push({id:item.id,subscription:JSON.parse(sub.subscription),payload:{kind:notificationKind(notification),tag:notification.id}});
  }
  if(!deliveries.length)return {sent:0};
  const raw=JSON.stringify({deliveries}),timestamp=String(Date.now()),nonce=crypto.randomUUID(),key=await crypto.subtle.importKey('raw',encoder.encode(env.PUSH_RELAY_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']),signature=hex(await crypto.subtle.sign('HMAC',key,encoder.encode(timestamp+'.'+nonce+'.'+raw)));
@@ -31,13 +32,7 @@ export async function dispatchPush({env,all,one,stmt,db}:any){
  }
  return {sent,attempted:deliveries.length};
 }
-export async function pushReminders({all,stmt,db}:any){
- const start=new Date().toISOString(),end=new Date(Date.now()+36*3600000).toISOString();
- const events=await all("SELECT e.id,e.title,p.id AS profile_id FROM events e JOIN profiles p ON p.church_id=e.church_id WHERE e.church_id='church' AND e.ministry_id IS NULL AND e.deleted_at IS NULL AND p.status='Ativo' AND p.deleted_at IS NULL AND julianday(e.start_at) BETWEEN julianday(?) AND julianday(?) AND EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.profile_id=p.id AND s.active=1)",start,end);
- const schedules=await all("SELECT s.id,s.title,p.id AS profile_id,s.start_at FROM schedules s JOIN schedule_assignments a ON a.schedule_id=s.id AND a.church_id=s.church_id JOIN profiles p ON p.member_id=a.member_id AND p.church_id=s.church_id WHERE s.church_id='church' AND s.status='Publicada' AND s.deleted_at IS NULL AND a.deleted_at IS NULL AND a.status!='Não poderá comparecer' AND p.status='Ativo' AND p.role!='Membro' AND p.deleted_at IS NULL AND julianday(s.start_at) BETWEEN julianday(?) AND julianday(?) AND EXISTS (SELECT 1 FROM push_subscriptions d WHERE d.profile_id=p.id AND d.active=1)",start,end);
- const ops=[...events.map((r:Row)=>stmt('INSERT OR IGNORE INTO notifications (id,church_id,profile_id,title,content,event_id,important,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)','reminder:'+r.profile_id+':'+r.id,'church',r.profile_id,'Evento próximo',r.title,r.id,1,start,start)),...schedules.map((r:Row)=>stmt('INSERT OR IGNORE INTO notifications (id,church_id,profile_id,title,content,schedule_id,important,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)','push-day:'+r.profile_id+':'+r.id+':'+r.start_at,'church',r.profile_id,'Lembrete da sua escala',r.title,r.id,1,start,start))];
- for(let i=0;i<ops.length;i+=100)await db().batch(ops.slice(i,i+100));return ops.length;
-}
+export const pushReminders=importantReminders;
 export async function drainPush(ctx:any,hop=0){
  if(!relayConfigured(ctx.env))return;
  const started=Date.now();
@@ -76,7 +71,9 @@ export async function pushApi(ctx:any):Promise<Response|null>{
   if(!valid)fail('Chaves da inscrição inválidas.');
   if(!await one('SELECT id FROM push_subscriptions WHERE id=? AND profile_id=?',id,p.id)&&(await all('SELECT id FROM push_subscriptions WHERE profile_id=? AND active=1',p.id)).length>=20)fail('Limite de dispositivos atingido. Desative uma inscrição antiga.');
   const subscription=JSON.stringify({endpoint,keys:{p256dh:keys.p256dh,auth:keys.auth}}),label=String(body.label||'Dispositivo').slice(0,80);
-  await stmt('INSERT INTO push_subscriptions (id,church_id,profile_id,subscription,origin,label,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET church_id=excluded.church_id,profile_id=excluded.profile_id,subscription=excluded.subscription,origin=excluded.origin,label=excluded.label,active=1,updated_at=excluded.updated_at',id,p.church_id,p.id,subscription,origin,label,at,at).run();return json({ok:true});
+  await stmt('INSERT INTO push_subscriptions (id,church_id,profile_id,subscription,origin,label,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET church_id=excluded.church_id,profile_id=excluded.profile_id,subscription=excluded.subscription,origin=excluded.origin,label=excluded.label,active=1,updated_at=excluded.updated_at',id,p.church_id,p.id,subscription,origin,label,at,at).run();
+  await importantReminders(ctx,new Date(),p.id);
+  await stmt("INSERT OR IGNORE INTO push_outbox (id,church_id,profile_id,subscription_id,notification_id,status,attempts,next_attempt_at,locked_until,last_status,created_at,updated_at) SELECT n.id||':'||?,n.church_id,n.profile_id,?,n.id,'pending',0,?,'',0,?,? FROM notifications n WHERE n.church_id=? AND n.profile_id=? AND n.read_at IS NULL AND n.deleted_at IS NULL AND n.created_at>=? AND (n.important=1 OR n.schedule_id IS NOT NULL) ORDER BY n.created_at DESC LIMIT 20",id,id,at,at,at,p.church_id,p.id,new Date(Date.now()-86400000).toISOString()).run();return json({ok:true});
  }
  const sub=await one('SELECT * FROM push_subscriptions WHERE id=? AND profile_id=? AND church_id=?',id,p.id,p.church_id);if(!sub)fail('Inscrição não encontrada.',404);
  if(kind==='subscriptions'&&request.method==='DELETE'){await stmt('UPDATE push_subscriptions SET active=0,updated_at=? WHERE id=? AND profile_id=?',at,id,p.id).run();return json({ok:true});}

@@ -1,3 +1,4 @@
+import {testImportantReminders} from './test-important-reminders.mjs';
 import {testSessionPersistence} from './test-session-persistence.mjs';
 import {testScheduleEditor} from './test-schedule-editor.mjs';
 import {testMemberMinistryEdit} from './test-member-ministry-edit.mjs';
@@ -191,5 +192,6 @@ const pushChecks=await testPush({call,assert,ac,db,route});checks+=pushChecks;
 {const addedChecks=await testMemberMinistryEdit({call,assert,ac,pc,louvor,midia,db});checks+=addedChecks;}
 {const addedChecks=await testScheduleEditor({call,assert,ac,pc,louvor,midia,db});checks+=addedChecks;}
 checks+=await testSessionPersistence({call,assert,route,db});
+checks+=await testImportantReminders({call,assert,ac,db});
 console.log(`PASSOU: ${checks} verificações. Gestão ministerial preservada; demonstração com dados fictícios isolados, login compartilhável e bloqueio de alterações e de acesso aos dados reais.`);
 
