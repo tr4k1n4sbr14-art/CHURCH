@@ -24,7 +24,7 @@ await build({entryPoints:[new URL('../app/api/[...path]/route.ts',import.meta.ur
 const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');for(const file of readdirSync('drizzle').filter(x=>x.endsWith('.sql')))db.exec(readFileSync('drizzle/'+file,'utf8').replaceAll('--> statement-breakpoint',''));
 class Prepared { constructor(sql,args=[]){this.sql=sql;this.args=args;}bind(...args){return new Prepared(this.sql,args);}async all(){return {results:db.prepare(this.sql).all(...this.args)};}async first(){return db.prepare(this.sql).get(...this.args)||null;}async run(){const result=db.prepare(this.sql).run(...this.args);return {...result,meta:{changes:Number(result.changes)}};} }
 let dbQueue=Promise.resolve();
-globalThis.__churchTestEnv={DB:{prepare:sql=>new Prepared(sql),batch(queries){const run=dbQueue.then(async()=>{db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await q.run());db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}});dbQueue=run.catch(()=>{});return run;}}};
+globalThis.__churchTestEnv={DB:{prepare:sql=>new Prepared(sql),batch(queries){const run=dbQueue.then(async()=>{db.exec('BEGIN');try{const result=[];for(const q of queries)result.push(await (/^SELECT\b/i.test(q.sql)?q.all():q.run()));db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}});dbQueue=run.catch(()=>{});return run;}}};
 globalThis.__churchTestEnv.DATA_ENCRYPTION_KEYS=JSON.stringify({active:'test',keys:{test:randomBytes(32).toString('base64')}});
 globalThis.__churchTestEnv.AUTH_PEPPER=randomBytes(32).toString('hex');
 const route=await import('../.sites-runtime/api-test.mjs');let checks=0;

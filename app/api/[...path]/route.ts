@@ -25,7 +25,8 @@ type Row = Record<string, any>;
 const now = () => new Date().toISOString(), uuid = () => crypto.randomUUID();
 let protectionConfig:string|undefined,protectionInstance:ReturnType<typeof dataProtection>|undefined;
 const protection = () => {if(!protectionInstance||protectionConfig!==env.DATA_ENCRYPTION_KEYS){protectionConfig=env.DATA_ENCRYPTION_KEYS;protectionInstance=dataProtection(protectionConfig);}return protectionInstance;};
-const db = () => protection().database(env.DB!) as unknown as D1Database;
+const protectedDb = () => protection().database(env.DB!);
+const db = () => protectedDb() as unknown as D1Database;
 const bucket = () => protection().bucket(env.BUCKET);
 async function all(sql: string, ...args: any[]): Promise<Row[]> { return (await db().prepare(sql).bind(...args).all()).results as Row[]; }
 async function one(sql: string, ...args: any[]) { return (await all(sql, ...args))[0]; }
@@ -152,20 +153,37 @@ async function readAccess(p: Row, t: string, r: Row) { if(t==='events'&&!r.minis
         fail('Escala ainda não publicada.', 403);
 } if (t === 'library_materials' && !manages(p) && r.status !== 'Publicado')
     fail('Material ainda não publicado.', 403); }
-async function boot(p: Row) {
-    await ensureWeeklyWorship(p.church_id,{one,all,stmt,db});
-    const church = await one('SELECT * FROM churches WHERE id=?', p.church_id);
-    if(p.role==='Membro')return memberBoot(p,fields,all,church);
-    const memberships = await all('SELECT * FROM ministry_members WHERE church_id=? AND deleted_at IS NULL', p.church_id);
+async function boot(p: Row, reminders:Promise<void>) {
+    const [church]=await Promise.all([
+        one('SELECT * FROM churches WHERE id=?',p.church_id),
+        ensureWeeklyWorship(p.church_id,{one,all,stmt,db}),
+    ]);
+    if(p.role==='Membro'){await reminders;return memberBoot(p,fields,all,church);}
+    const store=protectedDb();
+    const tables=Object.keys(fields).filter(t=>!['profiles','ministry_members','members'].includes(t)&&!(t.startsWith('children_')&&!canChildren(p))&&!(p.role==='Integrante'&&['meeting_minutes','meetings','meeting_attendees','ministry_resources'].includes(t)));
+    const membersQuery=p.role==='Integrante'
+        ? store.prepare('SELECT * FROM members WHERE church_id=? AND deleted_at IS NULL AND id=?').bind(p.church_id,p.member_id||'')
+        : store.prepare('SELECT * FROM members WHERE church_id=? AND deleted_at IS NULL').bind(p.church_id);
+    const [memberships,members,profiles,...rowsByTable]:Row[][]=await store.readBatch([
+        store.prepare('SELECT * FROM ministry_members WHERE church_id=? AND deleted_at IS NULL').bind(p.church_id),
+        membersQuery,
+        store.prepare('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL AND ?=1').bind(p.church_id,globalRead(p)?1:0),
+        ...tables.map(t=>store.prepare(`SELECT * FROM ${t} WHERE church_id=? AND deleted_at IS NULL`).bind(p.church_id)),
+    ]);
     const mine = memberships.filter(r => r.member_id === p.member_id).map(r => r.ministry_id);
     const allowed = globalRead(p) ? null : p.role === 'Integrante' ? mine : [p.ministry_id].filter(Boolean);
     const inScope = (m: any) => allowed === null || allowed.includes(m);
     const data: Row = { user: safe(p), church };
-    const prefetched:Record<string,Row[]>=Object.fromEntries(await Promise.all(Object.keys(fields).filter(t=>!['profiles','ministry_members','members'].includes(t)&&!(t.startsWith('children_')&&!canChildren(p))&&!(p.role==='Integrante'&&['meeting_minutes','meetings','meeting_attendees','ministry_resources'].includes(t))).map(async t=>[t,await all(`SELECT * FROM ${t} WHERE church_id=? AND deleted_at IS NULL`,p.church_id)])));
-    const bootMinistry=(r:Row):any=>r.ministry_id||(r.schedule_id?prefetched.schedules?.find(s=>s.id===r.schedule_id)?.ministry_id:r.class_id?prefetched.children_classes?.find(c=>c.id===r.class_id)?.ministry_id:r.enrollment_id?bootMinistry(prefetched.children_enrollments?.find(e=>e.id===r.enrollment_id)||{}):null);
+    const prefetched:Record<string,Row[]>=Object.fromEntries(tables.map((t,i)=>[t,rowsByTable[i]]));
+    const schedulesById=new Map(prefetched.schedules.map(row=>[row.id,row]));
+    const classesById=new Map((prefetched.children_classes||[]).map(row=>[row.id,row]));
+    const enrollmentsById=new Map((prefetched.children_enrollments||[]).map(row=>[row.id,row]));
+    const scopedMembers=new Set(memberships.filter(row=>inScope(row.ministry_id)).map(row=>row.member_id));
+    const visibleSchedules=new Set<string>();
+    const bootMinistry=(r:Row):any=>r.ministry_id||(r.schedule_id?schedulesById.get(r.schedule_id)?.ministry_id:r.class_id?classesById.get(r.class_id)?.ministry_id:r.enrollment_id?bootMinistry(enrollmentsById.get(r.enrollment_id)||{}):null);
     for (const t of Object.keys(fields)) {
         if (t === 'profiles') {
-            data[t] = globalRead(p) ? (await all('SELECT id,church_id,member_id,ministry_id,name,email,role,permissions,status,created_at,updated_at FROM profiles WHERE church_id=? AND deleted_at IS NULL', p.church_id)) : [];
+            data[t] = profiles;
             continue;
         }
         if (t === 'ministry_members') {
@@ -174,11 +192,11 @@ async function boot(p: Row) {
         }
         if (t === 'members') {
             if (p.role === 'Integrante') {
-                data[t] = p.member_id ? [await ownRow(p, 'members', p.member_id)] : [];
+                data[t] = p.member_id ? members : [];
                 data[t].forEach((r: Row) => delete r.notes);
             }
             else {
-                data[t] = (await all('SELECT * FROM members WHERE church_id=? AND deleted_at IS NULL', p.church_id)).filter(r => allowed === null || memberships.some(mm => mm.member_id === r.id && inScope(mm.ministry_id)));
+                data[t] = members.filter(r => allowed === null || scopedMembers.has(r.id));
                 if (p.role !== 'Administrador')
                     data[t].forEach((r: Row) => delete r.notes);
             }
@@ -205,7 +223,7 @@ async function boot(p: Row) {
                 }
                 if (!inScope(m))
                     continue;
-                if (r.schedule_id && !data.schedules?.some((s: Row) => s.id === r.schedule_id))
+                if (r.schedule_id && !visibleSchedules.has(r.schedule_id))
                     continue;
                 if (t === 'library_materials' && !manages(p) && r.status !== 'Publicado')
                     continue;
@@ -219,21 +237,26 @@ async function boot(p: Row) {
         else if (['schedules', 'events', 'announcements', 'ministry_roles', 'meetings', 'children_classes', 'ministry_resources'].includes(t))
             rows = rows.filter(r => inScope(r.ministry_id) || (!r.ministry_id && ['events', 'announcements'].includes(t)));
         else if (['schedule_assignments', 'attendance', 'absence_requests'].includes(t))
-            rows = rows.filter(r => data.schedules?.some((s: Row) => s.id === r.schedule_id) && (p.role !== 'Integrante' || r.member_id === p.member_id));
+            rows = rows.filter(r => visibleSchedules.has(r.schedule_id) && (p.role !== 'Integrante' || r.member_id === p.member_id));
         else if (['meeting_attendees', 'meeting_minutes'].includes(t))
             rows = rows.filter(r => data.meetings?.some((m: Row) => m.id === r.meeting_id));
         else if (t === 'children_enrollments')
             rows = rows.filter(r => data.children_classes?.some((m: Row) => m.id === r.class_id));
         if (t === 'schedules' && p.role === 'Integrante')
             rows = rows.filter(r => r.status !== 'Rascunho');
+        if(t==='schedules')for(const row of rows)visibleSchedules.add(row.id);
         data[t] = rows;
     }
     // Team labels exclude contacts, birthdays and private member records.
-    data.team_people = p.role === 'Integrante' && allowed?.length ? await all('SELECT DISTINCT m.id,m.name FROM members m JOIN ministry_members mm ON mm.member_id=m.id AND mm.church_id=m.church_id WHERE m.church_id=? AND m.deleted_at IS NULL AND mm.deleted_at IS NULL AND mm.ministry_id IN (' + allowed.map(() => '?').join(',') + ')', p.church_id, ...allowed) : [];
-    data.birthdays = church.birthday_privacy ? await all('SELECT id,name,photo,substr(birth_date,6) AS birthday FROM members WHERE church_id=? AND birthday_visible=1 AND status=? AND deleted_at IS NULL' + (allowed === null ? '' : ' AND id IN (SELECT member_id FROM ministry_members WHERE church_id=? AND deleted_at IS NULL AND ministry_id IN (' + (allowed.length ? allowed.map(() => '?').join(',') : 'NULL') + '))'), p.church_id, 'Ativo', ...(allowed === null ? [] : [p.church_id, ...allowed])) : [];
-    data.schedule_summary = (await all("SELECT schedule_id,COUNT(*) AS total,SUM(CASE WHEN status IN ('Confirmado','Presente') THEN 1 ELSE 0 END) AS confirmed,SUM(CASE WHEN status='Aguardando confirmação' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN status='Não poderá comparecer' THEN 1 ELSE 0 END) AS unavailable FROM schedule_assignments WHERE church_id=? AND deleted_at IS NULL GROUP BY schedule_id", p.church_id)).filter(r => data.schedules.some((s: Row) => s.id === r.schedule_id));
-    data.notifications = await all('SELECT * FROM notifications WHERE church_id=? AND profile_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100', p.church_id, p.id);
-    data.audit_logs = globalRead(p) ? await all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [];
+    const [teamPeople,birthdays,summary,auditLogs]=await Promise.all([
+        p.role === 'Integrante' && allowed?.length ? all('SELECT DISTINCT m.id,m.name FROM members m JOIN ministry_members mm ON mm.member_id=m.id AND mm.church_id=m.church_id WHERE m.church_id=? AND m.deleted_at IS NULL AND mm.deleted_at IS NULL AND mm.ministry_id IN (' + allowed.map(() => '?').join(',') + ')', p.church_id, ...allowed) : [],
+        church.birthday_privacy ? all('SELECT id,name,photo,substr(birth_date,6) AS birthday FROM members WHERE church_id=? AND birthday_visible=1 AND status=? AND deleted_at IS NULL' + (allowed === null ? '' : ' AND id IN (SELECT member_id FROM ministry_members WHERE church_id=? AND deleted_at IS NULL AND ministry_id IN (' + (allowed.length ? allowed.map(() => '?').join(',') : 'NULL') + '))'), p.church_id, 'Ativo', ...(allowed === null ? [] : [p.church_id, ...allowed])) : [],
+        all("SELECT schedule_id,COUNT(*) AS total,SUM(CASE WHEN status IN ('Confirmado','Presente') THEN 1 ELSE 0 END) AS confirmed,SUM(CASE WHEN status='Aguardando confirmação' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN status='Não poderá comparecer' THEN 1 ELSE 0 END) AS unavailable FROM schedule_assignments WHERE church_id=? AND deleted_at IS NULL GROUP BY schedule_id", p.church_id),
+        globalRead(p) ? all('SELECT a.*, p.name AS actor_name FROM audit_logs a LEFT JOIN profiles p ON p.id=a.actor_id WHERE a.church_id=? ORDER BY a.created_at DESC LIMIT 150', p.church_id) : [],
+    ]);
+    await reminders;
+    const notifications=await all('SELECT * FROM notifications WHERE church_id=? AND profile_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100',p.church_id,p.id);
+    Object.assign(data,{team_people:teamPeople,birthdays,schedule_summary:summary.filter(r=>visibleSchedules.has(r.schedule_id)),audit_logs:auditLogs,notifications});
     return data;
 }
 async function handleInner(request: Request) {
@@ -337,7 +360,7 @@ async function handleInner(request: Request) {
         const experience = await experienceApi({path,request,body,p,all,one,stmt,db,fail,json,ownRow,readAccess,scope,manages,audit});
         if (experience) return experience;
         if(action==='auth/session'&&request.method==='GET')return json({user:safe(p)});
-        if (action === 'boot' && request.method === 'GET'){await administrativeReminders(p,all,stmt,db);return json(await boot(p));}
+        if (action === 'boot' && request.method === 'GET')return json(await boot(p,administrativeReminders(p,all,stmt,db).catch(()=>{})));
         if (action === 'auth/logout' && request.method === 'POST') {
             const token = request.headers.get('cookie')?.match(/(?:^|;\s*)church_session=([^;]+)/)?.[1] || '';
             if(typeof body.push_endpoint==='string')await stmt('UPDATE push_subscriptions SET active=0,updated_at=? WHERE id=? AND profile_id=?',now(),await hash(body.push_endpoint),p.id).run();
@@ -444,6 +467,17 @@ async function handleInner(request: Request) {
         if (request.method !== 'POST' && !id)
             fail('Informe o registro.');
         const old = id ? await ownRow(p, t, id) : null;
+        if (t === 'schedules' && old) {
+            scope(p, old.ministry_id);
+            if (request.method === 'DELETE') {
+                const at=now();
+                await db().batch([
+                    stmt('UPDATE schedules SET deleted_at=?,updated_at=? WHERE id=? AND church_id=? AND deleted_at IS NULL',at,at,id,p.church_id),
+                    audit(p,'Desativado','schedules',id,{before:{title:old.title,status:old.status}}),
+                ]);
+                return json({ok:true,id});
+            }
+        }
         const vals: Row = {};
         for (const k of fields[t])
             if (Object.hasOwn(body, k)) {
@@ -457,6 +491,7 @@ async function handleInner(request: Request) {
                     if (!v && k.endsWith('_id'))
                         v = null;
                 }
+                if(t==='schedules'&&old&&((old[k]??'')===(v??'')||(['start_at','end_at','arrival_at'].includes(k)&&v&&old[k]&&Date.parse(v)===Date.parse(old[k]))))continue;
                 vals[k] = v;
             }
         if (t === 'profiles' && vals.permissions !== undefined) {
@@ -483,7 +518,7 @@ async function handleInner(request: Request) {
             for (const k of ['start_at', 'end_at', 'birth_date', 'joined_at', 'deadline', 'arrival_at', 'rehearsal_at', 'walkthrough_at'])
                 if (merged[k] && !Number.isFinite(Date.parse(merged[k])))
                     fail('Data inválida.');
-            if (merged.end_at && merged.end_at <= merged.start_at)
+            if (merged.end_at && Date.parse(merged.end_at) <= Date.parse(merged.start_at))
                 fail('O término deve ser posterior ao início.');
             if (merged.birth_date && merged.birth_date > now().slice(0, 10))
                 fail('A data de nascimento não pode ser futura.');
@@ -494,7 +529,7 @@ async function handleInner(request: Request) {
                     fail('Use links HTTP ou HTTPS válidos.');
             const refs: Record<string, string> = { ministry_id: 'ministries', member_id: 'members', role_id: 'ministry_roles', event_id: 'events', schedule_id: 'schedules', responsible_id: 'members', meeting_id: 'meetings', class_id: 'children_classes', guardian_id: 'members', ...specialRefs };
             for (const [k, rt] of Object.entries(refs))
-                if (merged[k])
+                if (merged[k] && (t !== 'schedules' || k !== 'event_id' && (!old || Object.hasOwn(vals,k) || Object.hasOwn(vals,'ministry_id'))))
                     await ownRow(p, rt, merged[k]);
         }
         for (const [k, v] of Object.entries(vals)) {
@@ -621,9 +656,9 @@ async function handleInner(request: Request) {
             if (role.ministry_id !== mid)
                 fail('A função pertence a outro ministério.');
         }
-        if (merged.responsible_id && mid)
+        if (merged.responsible_id && mid && !(t==='schedules'&&old&&!Object.hasOwn(vals,'responsible_id')&&!Object.hasOwn(vals,'ministry_id')))
             await memberIn(p, merged.responsible_id, mid);
-        if (t === 'schedules' && merged.event_id) {
+        if (t === 'schedules' && merged.event_id && (!old||Object.hasOwn(vals,'event_id')||Object.hasOwn(vals,'ministry_id'))) {
             const event = await ownRow(p, 'events', merged.event_id);
             if (event.ministry_id && event.ministry_id !== mid)
                 fail('O evento pertence a outro ministério.');
@@ -641,14 +676,14 @@ async function handleInner(request: Request) {
         const rid = id || uuid(), at = now(), ops: any[] = [];
         const teamPlan=t==='schedules'&&request.method!=='DELETE'&&body.schedule_team!==undefined?await scheduleTeamPlan({p,schedule:merged,id:rid,input:body.schedule_team,old,all,one,stmt,fail,at}):null;
         if(teamPlan)ops.push(...teamPlan.beforeOps);
-        if(t==='schedules'&&request.method!=='DELETE'&&merged.status==='Publicada'&&!teamPlan&&!await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL',p.church_id,rid))fail('Selecione pelo menos um participante para publicar a escala.');
+        if(t==='schedules'&&request.method!=='DELETE'&&merged.status==='Publicada'&&old?.status!=='Publicada'&&!teamPlan&&!await one('SELECT id FROM schedule_assignments WHERE church_id=? AND schedule_id=? AND deleted_at IS NULL',p.church_id,rid))fail('Selecione pelo menos um participante para publicar a escala.');
         if(t==='members'&&request.method==='PATCH'&&body.ministry_assignment!==undefined)ops.push(...await memberMinistryEditOps({p,memberId:rid,input:body.ministry_assignment,one,stmt,fail,at}));
         if (request.method === 'DELETE') {
             ops.push(stmt(`UPDATE ${t} SET deleted_at=?,updated_at=? WHERE id=? AND church_id=?`, at, at, rid, p.church_id));
         }
         else if (old) {
             const keys = Object.keys(vals);
-            if (!keys.length&&!ops.length&&!teamPlan)
+            if (!keys.length&&!ops.length&&!teamPlan&&t!=='schedules')
                 fail('Nenhuma alteração informada.');
             if(keys.length)ops.push(stmt(`UPDATE ${t} SET ${keys.map(k => k + '=?').join(',')},updated_at=? WHERE id=? AND church_id=?`, ...keys.map(k => vals[k]), at, rid, p.church_id));
         }
@@ -678,7 +713,7 @@ async function handleInner(request: Request) {
         ops.push(audit(p, request.method === 'DELETE' ? 'Desativado' : old ? 'Atualizado' : 'Criado', t, rid, { before: old ? Object.fromEntries(Object.keys(vals).filter(k => k !== 'password_hash').map(k => [k, old[k]])) : null, after: Object.fromEntries(Object.entries(vals).filter(([k]) => !['password_hash', 'photo'].includes(k))) }));
         if (request.method !== 'DELETE') {
             if (t === 'schedules' && merged.status === 'Publicada')
-                ops.push(...await notify(p, old ? 'Escala atualizada' : 'Nova escala publicada', merged.title, teamPlan?'member_id IN ('+teamPlan.memberIds.map(()=>'?').join(',')+')':'member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)',teamPlan?teamPlan.memberIds:[rid],{schedule_id:rid,includeMembers:!!teamPlan}));
+                ops.push(...await notify(p, old ? 'Escala atualizada' : 'Nova escala publicada', merged.title, teamPlan?'member_id IN (SELECT value FROM json_each(?))':'member_id IN (SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL)',teamPlan?[JSON.stringify(teamPlan.memberIds)]:[rid],{schedule_id:rid,includeMembers:!!teamPlan}));
             if (t === 'schedule_assignments' && (ownAssignment || (await ownRow(p, 'schedules', merged.schedule_id)).status === 'Publicada'))
                 ops.push(...await notify(p, ownAssignment ? 'Resposta de escala' : 'Você foi escalado', ownAssignment ? `${p.name}: ${vals.status}` : 'Consulte suas próximas escalas.', ownAssignment ? 'role=? OR ministry_id=?' : 'member_id=?', ownAssignment ? ['Administrador', mid] : [merged.member_id],{schedule_id:merged.schedule_id}));
             if (t === 'events')
@@ -697,7 +732,7 @@ async function handleInner(request: Request) {
             }
         }
         await db().batch(ops);
-        return json({ ok: true, id: rid });
+        return json({ok:true,id:rid,...(t==='schedules'?{row:{...merged,...vals,id:rid,updated_at:at}}:{})});
     }
     catch (error: any) {
         if (error.status)
@@ -716,5 +751,5 @@ async function handleInner(request: Request) {
         return json({ error: 'Não foi possível concluir. Tente novamente ou contate o administrador.' }, 500);
     }
 }
-async function handle(request:Request){const result=await handleInner(request);const renewed=sessionCookies.get(request);if(renewed&&!result.headers.has('Set-Cookie'))result.headers.set('Set-Cookie',renewed);const action=new URL(request.url).pathname;if(result.ok&&(request.method!=='GET'||action==='/api/boot')&&!['/api/push/dispatch','/api/whatsapp/webhook'].includes(action)){waitUntil(drainPush({env,all,one,stmt,db}).catch(()=>{}));}return result;}
+async function handle(request:Request){const result=await handleInner(request);const renewed=sessionCookies.get(request);if(renewed&&!result.headers.has('Set-Cookie'))result.headers.set('Set-Cookie',renewed);const action=new URL(request.url).pathname;if(result.ok&&(request.method!=='GET'||action==='/api/boot')&&!['/api/push/dispatch','/api/push/test','/api/push/installation-guide','/api/whatsapp/webhook'].includes(action)){waitUntil(drainPush({env,all,one,stmt,db}).catch(()=>{}));}return result;}
 export const GET = handle, POST = handle, PATCH = handle, DELETE = handle;

@@ -7,7 +7,7 @@ export async function callFiscalConnector(env:Row,payload:Row){
  const raw=JSON.stringify(payload),timestamp=String(Date.now()),nonce=crypto.randomUUID();
  const key=await crypto.subtle.importKey('raw',encoder.encode(env.FISCAL_CONNECTOR_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  const bytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(timestamp+'.'+nonce+'.'+raw))),signature=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
- let response:Response;try{response=await fetch(env.FISCAL_CONNECTOR_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json','x-fiscal-timestamp':timestamp,'x-fiscal-nonce':nonce,'x-fiscal-signature':signature},body:raw});}catch{fail('O conector fiscal não respondeu. O sistema não confirmou emissão nem autorização.',503);}
+ let response:Response;try{response=await fetch(env.FISCAL_CONNECTOR_URL,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json','x-fiscal-timestamp':timestamp,'x-fiscal-nonce':nonce,'x-fiscal-signature':signature},body:raw});}catch{fail('O conector fiscal não respondeu. O sistema não confirmou emissão nem autorização.',503);}
  if(Number(response.headers.get('content-length')||0)>2500000)fail('Resposta do conector excede o limite.',502);
  const text=await response.text();if(text.length>2500000)fail('Resposta do conector excede o limite.',502);
  let result:Row;try{result=JSON.parse(text);}catch{fail('O conector retornou uma resposta inválida. Confira a implantação e a proteção da Vercel.',502);}

@@ -70,7 +70,15 @@ export function dataProtection(serialized?:string) {
    async first(column?:string){const row=await readRow(this.sql,await (await this.native()).first());return column?row?.[column]??null:row;}
    async run(){return (await this.native()).run();}
   }
-  return {prepare:(sql:string)=>new Prepared(sql),async batch(queries:Prepared[]){const native=await Promise.all(queries.map(q=>q.native()));return raw.batch(native);}};
+  const batch=async(queries:Prepared[])=>raw.batch(await Promise.all(queries.map(q=>q.native())));
+  return {
+   prepare:(sql:string)=>new Prepared(sql),
+   batch,
+   async readBatch(queries:Prepared[]){
+    const results=await batch(queries);
+    return Promise.all(queries.map((q,i)=>Promise.all((results[i].results||[]).map((row:Row)=>readRow(q.sql,row)))));
+   },
+  };
  }
  function bucket(raw:any){
   if(!raw)return undefined;

@@ -9,7 +9,7 @@ export async function testPush({call,assert:base,ac,db,route}){
  try{
   env.PUSH_VAPID_PUBLIC_KEY=vapid.publicKey;env.PUSH_RELAY_SECRET=randomBytes(48).toString('hex');env.PUSH_RELAY_URL='https://familiaigreja-eta.vercel.app/push-relay';
   let relayStatus=201,received=[];
-  globalThis.fetch=async(url,options)=>{assert.equal(url,env.PUSH_RELAY_URL);relayAuth(options.body,Object.fromEntries(new Headers(options.headers)),env.PUSH_RELAY_SECRET);const body=JSON.parse(options.body);received.push(...body.deliveries);return Response.json({results:body.deliveries.map(d=>({id:d.id,status:relayStatus}))});};
+  globalThis.fetch=async(url,options)=>{assert.equal(url,env.PUSH_RELAY_URL);assert.equal(options.redirect,'manual');relayAuth(options.body,Object.fromEntries(new Headers(options.headers)),env.PUSH_RELAY_SECRET);const body=JSON.parse(options.body);received.push(...body.deliveries);return Response.json({results:body.deliveries.map(d=>({id:d.id,status:relayStatus}))});};
   const person=await call('auth/register','POST',{name:'Pessoa push piloto',email:'push-person@example.test',password:'Senha-push-piloto-123!'}),cookie=person.cookie;await settle();
   await call('push/installation-guide','POST',{},undefined,401);
   assert.equal((await call('push/installation-guide','POST',{},cookie)).show,true);
@@ -27,9 +27,9 @@ export async function testPush({call,assert:base,ac,db,route}){
   const before=received.length,sentBefore=db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='sent'").get().n;
   await call('announcements','POST',{title:'Aviso comum do piloto',content:'Sem push',priority:'Normal'},ac);await settle();assert.equal(received.length,before);
   await call('announcements','POST',{title:'Aviso reservado piloto',content:'Detalhe confidencial fictício',priority:'Urgente'},ac);await settle();assert.equal(received.length,before+1);assert.ok(!JSON.stringify(received).includes('Detalhe confidencial fictício'));assert.equal(db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='sent'").get().n,sentBefore+1);
-  await call('push/test','POST',{endpoint:subscription.endpoint},cookie);await settle();assert.equal(received.length,before+2);
-  relayStatus=410;await call('push/test','POST',{endpoint:subscription.endpoint},cookie);await settle();assert.equal(db.prepare('SELECT active FROM push_subscriptions WHERE id=?').get(saved.id).active,0);
-  relayStatus=503;await call('push/subscriptions','POST',{subscription,label:'Android piloto'},cookie);await settle();await call('push/test','POST',{endpoint:subscription.endpoint},cookie);await settle();assert.ok(db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='pending'").get().n>0);
+  assert.equal((await call('push/test','POST',{endpoint:subscription.endpoint},cookie)).delivery,'sent');await settle();assert.equal(received.length,before+2);
+  relayStatus=410;assert.equal((await call('push/test','POST',{endpoint:subscription.endpoint},cookie)).delivery,'expired');await settle();assert.equal(db.prepare('SELECT active FROM push_subscriptions WHERE id=?').get(saved.id).active,0);
+  relayStatus=503;await call('push/subscriptions','POST',{subscription,label:'Android piloto'},cookie);await settle();assert.equal((await call('push/test','POST',{endpoint:subscription.endpoint},cookie)).delivery,'pending');await settle();assert.ok(db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='pending'").get().n>0);
   relayStatus=201;db.prepare("UPDATE push_outbox SET next_attempt_at='2020-01-01T00:00:00.000Z' WHERE status='pending'").run();await call('push/current','POST',{endpoint:subscription.endpoint},cookie);await settle();assert.equal(db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='pending'").get().n,0);
   await call('push/subscriptions','DELETE',{endpoint:subscription.endpoint},cookie);await settle();const paused=received.length;await call('announcements','POST',{title:'Aviso após pausa piloto',content:'Não deve enviar',priority:'Importante'},ac);await settle();assert.equal(received.length,paused);
   await call('push/subscriptions','POST',{subscription},cookie);await settle();

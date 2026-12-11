@@ -17,5 +17,14 @@ export async function testScheduleEditor({call,assert:base,ac,pc,louvor,midia,db
  const reserved={...body,title:'Reserva de horário piloto',start_at:'2031-01-16T22:00:00Z',end_at:'2031-01-17T00:00:00Z',schedule_team:[{member_id:a.id,role_id:role}]};await call('schedules','POST',reserved,ac);const total=db.prepare('SELECT count(*) AS n FROM schedules').get().n;await call('schedules','POST',{...reserved,title:'Conflito deve reverter tudo'},ac,409);assert.equal(db.prepare('SELECT count(*) AS n FROM schedules').get().n,total);
  await call('schedules/'+schedule.id,'PATCH',{start_at:reserved.start_at,end_at:reserved.end_at,schedule_team:[{member_id:b.id,role_id:''}]},ac);assert.equal(db.prepare('SELECT member_id FROM schedule_assignments WHERE schedule_id=? AND deleted_at IS NULL').get(schedule.id).member_id,b.id);
  const unlinked=await call('profiles','POST',{name:'Usuário para vincular piloto',email:'schedule-link@example.test',password:'Senha-escala-piloto-123!',role:'Pastor'},ac);const linked=await call('church-community/volunteers','POST',{profile_id:unlinked.id,ministry_id:louvor},lc);assert.ok(linked.member_id);assert.equal(db.prepare('SELECT role FROM profiles WHERE id=?').get(unlinked.id).role,'Pastor');await call('schedules','POST',{...body,title:'Escala com usuário vinculado',schedule_team:[{member_id:linked.member_id}]},lc);
+ const archivedEvent=await call('events','POST',{title:'Evento antigo de teste',start_at:'2031-02-01T22:00:00Z'},ac);
+ const archivedSchedule=await call('schedules','POST',{...body,status:'Rascunho',title:'Escala com vínculos antigos',event_id:archivedEvent.id,responsible_id:b.id},ac);
+ await call('events/'+archivedEvent.id,'DELETE',{},ac);
+ await call('members/'+b.id,'DELETE',{},ac);
+ const edited=await call('schedules/'+archivedSchedule.id,'PATCH',{title:'Escala histórica corrigida',event_id:archivedEvent.id,responsible_id:b.id},lc);
+ assert.equal(edited.row.title,'Escala histórica corrigida');
+ await call('schedules/'+archivedSchedule.id,'DELETE',{},lc);
+ assert.ok(db.prepare('SELECT deleted_at FROM schedules WHERE id=?').get(archivedSchedule.id).deleted_at);
+ assert.ok(!(await call('boot','GET',undefined,lc)).schedules.some(s=>s.id===archivedSchedule.id));
  return n;
 }

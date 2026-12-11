@@ -92,7 +92,7 @@ export default function ChurchApp() {
     const refresh = ():Promise<any> => {
         if(inflightBoot.current)return inflightBoot.current;
         const requestGeneration=generation.current;
-        const work=api('boot').then(d=>{if(requestGeneration!==generation.current)return d;applyProgress(d);setData(d);setConfigured(true);setSessionPending(false);setConnectionError('');lastSync.current=Date.now();return d;}).finally(()=>{if(inflightBoot.current===work)inflightBoot.current=null;});inflightBoot.current=work;return work;
+        const work=api('boot').then(d=>{if(requestGeneration!==generation.current||inflightBoot.current!==work)return d;applyProgress(d);setData(d);setConfigured(true);setSessionPending(false);setConnectionError('');lastSync.current=Date.now();return d;}).finally(()=>{if(inflightBoot.current===work)inflightBoot.current=null;});inflightBoot.current=work;return work;
     };
     const initialize=async()=>{
         setLoading(true);setSessionPending(true);setConnectionError('');
@@ -119,7 +119,19 @@ export default function ChurchApp() {
         setBusy(true);
         try {
             const r = await api(path, method, body);
-            await refresh();
+            // A request started before this write may contain the previous state.
+            inflightBoot.current=null;
+            if(path.startsWith('schedules/')) {
+                const id=path.split('/')[1];
+                if(method==='DELETE'||r.row)setData(current=>{
+                    if(!current)return current;
+                    return {...current,schedules:method==='DELETE'
+                        ?current.schedules.filter((row:Row)=>row.id!==id)
+                        :current.schedules.map((row:Row)=>row.id===id?r.row:row)};
+                });
+            }
+            const reloaded=refresh().catch(()=>setConnectionError('Alteração salva. A atualização dos dados será retomada quando a conexão voltar.'));
+            if(path!=='schedules'&&!path.startsWith('schedules/'))await reloaded;
             notify(message);
             return r;
         }
@@ -275,14 +287,14 @@ export default function ChurchApp() {
                     catch (e: any) {
                         notify(e.message, true);
                     }
-                }}><LogOut size={15}/>Sair da conta</button></section>{(admin||user.role==='Pastor'||adminPermissionKeys.some(k=>user.permissions?.[k]))&&<button className="btn primary" onClick={()=>{setAdminRecord(null);setAdminSection('overview');go('administrative');}}>Abrir Gestão administrativa</button>}<button className="btn secondary" onClick={()=>{setAdminRecord(null);setAdminSection('maintenance');go('administrative');}}>Comunicar e acompanhar um problema</button>{<LinkRequests data={data} onChanged={refresh}/>} {isMember && <section className="panel"><div className="panel-title"><h2>Meu histórico de participação</h2></div>{table('attendance')}</section>}</> : null}</>}</main><nav className="mobile-quick-nav" aria-label="Acesso rápido">{[['dashboard','Início',moduleIcons.dashboard],['calendar','Agenda',moduleIcons.calendar],...(!isChurchMember?[['schedules','Escalas',moduleIcons.schedules]]:[]),['community','Comunidade',moduleIcons.community],['account','Perfil',moduleIcons.account]].map(([key,label,Icon]:any)=><button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><Icon size={21}/>{label}</button>)}</nav></div>{detailView()}{modal && <FormModal key={modal.resource+":"+(modal.row?.id||"new")+":"+(modal.password?"password":modal.recovery?"recovery":"form")} onReload={refresh} modal={modal} user={user} data={data} busy={busy} close={() => {if(modal.resource){writeProgress(accountKey(user),'draft:'+modal.resource+':'+(modal.row?.id||'new'),undefined);if(modal.resource==='schedules')writeProgress(accountKey(user),'schedule-team:'+(modal.row?.id||'new'),undefined);}setModal(null);}} onSave={async (r: string, v: Row, id?: string) => { const result=await mutate(r + (id ? '/' + id : ''), id ? 'PATCH' : 'POST', v); writeProgress(accountKey(user),'draft:'+r+':'+(id||'new'),undefined);if(r==='schedules')writeProgress(accountKey(user),'schedule-team:'+(id||'new'),undefined);setModal(null); if(['schedules','library_materials'].includes(r)&&!id){setDetail({resource:r,row:{...v,id:result.id}});} }} onPassword={async (v: Row) => { await mutate('auth/password', 'POST', v, 'Senha alterada com sucesso.'); setModal(null); }}/>}{confirm && <div className="overlay center" onClick={() => setConfirm(null)}><div className="confirm-card" role="alertdialog" aria-modal="true" onClick={e => e.stopPropagation()}><span className="empty-icon"><Trash2 size={24}/></span><h2>Desativar registro?</h2><p>O registro deixará de aparecer nas listagens. O histórico de auditoria será preservado.</p><b>{confirm.row.name || confirm.row.title || catalog[confirm.resource]?.singular}</b><div className="form-footer"><button className="btn secondary" onClick={() => setConfirm(null)}>Cancelar</button><button className="btn danger" disabled={busy} onClick={async () => {
+                }}><LogOut size={15}/>Sair da conta</button></section>{(admin||user.role==='Pastor'||adminPermissionKeys.some(k=>user.permissions?.[k]))&&<button className="btn primary" onClick={()=>{setAdminRecord(null);setAdminSection('overview');go('administrative');}}>Abrir Gestão administrativa</button>}<button className="btn secondary" onClick={()=>{setAdminRecord(null);setAdminSection('maintenance');go('administrative');}}>Comunicar e acompanhar um problema</button>{<LinkRequests data={data} onChanged={refresh}/>} {isMember && <section className="panel"><div className="panel-title"><h2>Meu histórico de participação</h2></div>{table('attendance')}</section>}</> : null}</>}</main><nav className="mobile-quick-nav" aria-label="Acesso rápido">{[['dashboard','Início',moduleIcons.dashboard],['calendar','Agenda',moduleIcons.calendar],...(!isChurchMember?[['schedules','Escalas',moduleIcons.schedules]]:[]),['community','Comunidade',moduleIcons.community],['account','Perfil',moduleIcons.account]].map(([key,label,Icon]:any)=><button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><Icon size={21}/>{label}</button>)}</nav></div>{detailView()}{modal && <FormModal key={modal.resource+":"+(modal.row?.id||"new")+":"+(modal.password?"password":modal.recovery?"recovery":"form")} onReload={refresh} modal={modal} user={user} data={data} busy={busy} close={() => {if(modal.resource){writeProgress(accountKey(user),'draft:'+modal.resource+':'+(modal.row?.id||'new'),undefined);if(modal.resource==='schedules')writeProgress(accountKey(user),'schedule-team:'+(modal.row?.id||'new'),undefined);}setModal(null);}} onSave={async (r: string, v: Row, id?: string) => { const result=await mutate(r + (id ? '/' + id : ''), id ? 'PATCH' : 'POST', v); writeProgress(accountKey(user),'draft:'+r+':'+(id||'new'),undefined);if(r==='schedules')writeProgress(accountKey(user),'schedule-team:'+(id||'new'),undefined);setModal(null); if(['schedules','library_materials'].includes(r)&&!id){setDetail({resource:r,row:{...v,id:result.id}});} }} onPassword={async (v: Row) => { await mutate('auth/password', 'POST', v, 'Senha alterada com sucesso.'); setModal(null); }}/>}{confirm && <div className="overlay center" onClick={() => setConfirm(null)}><div className="confirm-card" role="alertdialog" aria-modal="true" onClick={e => e.stopPropagation()}><span className="empty-icon"><Trash2 size={24}/></span><h2>{confirm.resource==='schedules'?'Excluir escala?':'Desativar registro?'}</h2><p>O registro deixará de aparecer nas listagens. O histórico de auditoria será preservado.</p><b>{confirm.row.name || confirm.row.title || catalog[confirm.resource]?.singular}</b><div className="form-footer"><button className="btn secondary" onClick={() => setConfirm(null)}>Cancelar</button><button className="btn danger" disabled={busy} onClick={async () => {
                 try {
-                    await mutate(confirm.resource + '/' + confirm.row.id, 'DELETE', {}, 'Registro desativado.');
+                    await mutate(confirm.resource + '/' + confirm.row.id, 'DELETE', {}, confirm.resource==='schedules'?'Escala excluída.':'Registro desativado.');
                     setConfirm(null);
                     setDetail(null);
                 }
                 catch { }
-            }}>Desativar</button></div></div></div>}{toast && <div className={'toast ' + (toast.error ? 'error' : '')} role="status">{toast.error ? <X size={17}/> : <Check size={17}/>}<span>{toast.text}</span><button aria-label="Fechar aviso" onClick={() => setToast(null)}><X size={15}/></button></div>}</div></ProgressContext.Provider>;
+            }}>{confirm.resource==='schedules'?'Excluir escala':'Desativar'}</button></div></div></div>}{toast && <div className={'toast ' + (toast.error ? 'error' : '')} role="status">{toast.error ? <X size={17}/> : <Check size={17}/>}<span>{toast.text}</span><button aria-label="Fechar aviso" onClick={() => setToast(null)}><X size={15}/></button></div>}</div></ProgressContext.Provider>;
 }
 function Distribution({ ministries, members, memberships }: {
     ministries: Row[];
@@ -321,7 +333,10 @@ function FormModal({ modal, user, data, busy, close, onSave, onPassword, onReloa
     const [assignment,setAssignment]=useState<Row>(()=>memberMemberships[0]?{...memberMemberships[0],membership_id:memberMemberships[0].id}:{membership_id:'',ministry_id:fullMinistryAccess?'':user.ministry_id||'',role_id:'',position:'Integrante'}),[assignmentDirty,setAssignmentDirty]=useState(false);
     const assignmentLocked=!fullMinistryAccess&&!!assignment.membership_id&&memberMemberships.find(m=>m.id===assignment.membership_id)?.position!=='Integrante';
     const [linkExisting,setLinkExisting]=useState(false),[availablePeople,setAvailablePeople]=useState<Row[]>([]);
-    const [scheduleTeam,setScheduleTeam]=useProgressState<ScheduleParticipant[]>('schedule-team:'+(row?.id||'new'),()=>resource==='schedules'&&row?(data.schedule_assignments||[]).filter((a:Row)=>a.schedule_id===row.id).map((a:Row)=>({member_id:a.member_id,role_id:a.role_id||''})):[],resource==='schedules');
+    const currentTeam:ScheduleParticipant[]=resource==='schedules'&&row
+        ?(data.schedule_assignments||[]).filter((a:Row)=>a.schedule_id===row.id).map((a:Row)=>({member_id:a.member_id,role_id:a.role_id||''}))
+        :[];
+    const [scheduleTeam,setScheduleTeam]=useProgressState<ScheduleParticipant[]>('schedule-team:'+(row?.id||'new'),()=>currentTeam,resource==='schedules');
     useEffect(()=>{if(!linkExisting)return;let alive=true;api('church-community/volunteers').then(v=>{if(alive)setAvailablePeople(v.people);}).catch(e=>{if(alive)setError(e.message);});return()=>{alive=false;};},[linkExisting]);
     const [values, setValues] = useFormDraft<Row>(resource,row?.id||'new',{ ...Object.fromEntries((c?.fields || []).map(f => [f.key, f.type === 'checkbox' ? false : f.options?.[0] || ''])), ...defaults, ...row, ...(resource === 'profiles' ? { manage: permissions?.manage || false, children: permissions?.children || false,...Object.fromEntries(adminPermissionKeys.map(k=>[k,!!permissions?.[k]])) } : {}), ...(['Líder', 'Vice-líder'].includes(user.role) && user.ministry_id ? { ministry_id: user.ministry_id } : {}) }), [error, setError] = useState(''), [uploading, setUploading] = useState(false);
     useEffect(() => {
@@ -391,7 +406,14 @@ function FormModal({ modal, user, data, busy, close, onSave, onPassword, onReloa
             if (resource === 'absence_requests')
                 v.member_id = user.member_id;
             if(resource==='members'&&row&&assignmentDirty){if(!assignment.ministry_id)throw Error('Selecione o ministério.');v.ministry_assignment={membership_id:assignment.membership_id||'',ministry_id:assignment.ministry_id,role_id:assignment.role_id||'',position:assignment.position||'Integrante'};}
-            if(resource==='schedules'){const action=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('data-schedule-action');v.status=action==='publish'?'Publicada':action==='draft'?'Rascunho':v.status||'Rascunho';v.schedule_team=scheduleTeam;if(v.status==='Publicada'&&!scheduleTeam.length)throw Error('Selecione pelo menos um participante para publicar a escala.');}
+            if(resource==='schedules'){
+                const action=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('data-schedule-action');
+                v.status=action==='publish'?'Publicada':action==='draft'?'Rascunho':v.status||'Rascunho';
+                const currentRoles=new Map(currentTeam.map(person=>[person.member_id,person.role_id]));
+                const teamChanged=!row||v.ministry_id!==row.ministry_id||scheduleTeam.length!==currentTeam.length||scheduleTeam.some(person=>currentRoles.get(person.member_id)!==person.role_id);
+                if(teamChanged)v.schedule_team=scheduleTeam;
+                if(v.status==='Publicada'&&(teamChanged||row?.status!=='Publicada')&&!scheduleTeam.length)throw Error('Selecione pelo menos um participante para publicar a escala.');
+            }
             await onSave(resource, v, row?.id);
         }
         catch (e: any) {
