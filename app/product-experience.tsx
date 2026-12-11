@@ -1,9 +1,11 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {CalendarDays,Check,Clock,MapPin,ShieldCheck,Link2,BookOpen,ChevronRight} from 'lucide-react';
-import {DailyBible} from './faith-workspace';
+import {deferredModule} from './module-loader';
+import {sessionFetch} from './client-requests';
+const DailyBible=deferredModule(()=>import('./faith-workspace').then(m=>({default:m.DailyBible})));
 type Row=Record<string,any>;
-export async function product(path:string,method='GET',body?:Row):Promise<Row>{const r=await fetch('/api/product/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const v=await r.json() as Row;if(!r.ok)throw Error(v.error||'Não foi possível concluir.');return v;}
+export async function product(path:string,method='GET',body?:Row):Promise<Row>{const r=await sessionFetch('/api/product/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const v=await r.json() as Row;if(!r.ok)throw Error(v.error||'Não foi possível concluir.');return v;}
 const when=(v:string)=>new Date(v).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
 const dateKey=(v:string)=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(v));return ['year','month','day'].map(k=>parts.find(p=>p.type===k)!.value).join('-');};
 export function DailyPreview({user,go}:{user:Row,go:(p:string)=>void}){

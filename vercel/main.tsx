@@ -14,3 +14,5 @@ import '../app/admin.css';
 createRoot(document.getElementById('root')!).render(<React.StrictMode><ChurchApp/></React.StrictMode>);
 
 import '../app/product.css';
+
+import "../app/interaction.css";

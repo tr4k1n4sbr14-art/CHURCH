@@ -2,12 +2,13 @@
 import {useEffect,useState} from 'react';
 import {adminRights} from './admin-model';
 import {product} from './product-experience';
+import {sessionFetch} from './client-requests';
 type Row=Record<string,any>;
 type Action={key:string,title:string,description:string,deadline?:string,open:()=>void};
 export function HomeActions({data,open,go,administrative}:{data:Row,open:(r:string,row:Row)=>void,go:(p:string)=>void,administrative:(section:string,kind:string,id:string)=>void}){
  const [admin,setAdmin]=useState<Row|null>(null),[attention,setAttention]=useState<Row>({requirements:[],linkRequests:0}),[error,setError]=useState('');
  const rights=adminRights(data.user),manager=['Administrador','Líder','Vice-líder','Pastor'].includes(data.user.role),adminAccess=Object.entries(rights).some(([k,v])=>k!=='requestPurchase'&&v);
- useEffect(()=>{if(!manager&&!adminAccess)return;let alive=true;const load=()=>Promise.all([product('attention'),adminAccess?fetch('/api/administrative/overview').then(async r=>{const v=await r.json() as Row;if(!r.ok)throw Error(v.error);return v;}):Promise.resolve(null)]).then(([a,b])=>{if(alive){setAttention(a);setAdmin(b);setError('');}}).catch(e=>{if(alive)setError(e.message);});load();const timer=setInterval(load,60000);window.addEventListener('focus',load);return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',load);};},[data.user.id,data.user.role,JSON.stringify(data.user.permissions),JSON.stringify((data.schedules||[]).map((s:Row)=>s.updated_at))]);
+ useEffect(()=>{if(!manager&&!adminAccess)return;let alive=true;const load=()=>Promise.all([product('attention'),adminAccess?sessionFetch('/api/administrative/overview').then(async r=>{const v=await r.json() as Row;if(!r.ok)throw Error(v.error);return v;}):Promise.resolve(null)]).then(([a,b])=>{if(alive){setAttention(a);setAdmin(b);setError('');}}).catch(e=>{if(alive)setError(e.message);});load();const timer=setInterval(load,60000);window.addEventListener('focus',load);return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',load);};},[data.user.id,data.user.role,JSON.stringify(data.user.permissions),JSON.stringify((data.schedules||[]).map((s:Row)=>s.updated_at))]);
  if(!manager&&!adminAccess)return null;
  const actions:Action[]=[],today=new Date().toISOString().slice(0,10),schedules:Row[]=data.schedules||[],assignments:Row[]=data.schedule_assignments||[];
  if(attention.linkRequests)actions.push({key:'links',title:attention.linkRequests+' vínculos para conferir',description:'Verifique a identidade e selecione o integrante correto.',open:()=>go('account')});
