@@ -22,7 +22,8 @@ export async function dispatchPush({env,all,one,stmt,db}:any,testId?:string){
 
  const eligible=await Promise.all(queue.map(async item=>{
   if(!item.active||item.owner_id!==item.profile_id||!item.notice_id||item.notice_deleted||item.read_at||item.profile_status!=='Ativo'||item.profile_deleted)return false;
-  return reminderStillRelevant({...item,id:item.notice_id},item,one);
+  // Queue rows have their own id. Relevance checks need the recipient profile id.
+  return reminderStillRelevant({...item,id:item.notice_id},{...item,id:item.profile_id},one);
  }));
  const claims=await db().batch(queue.map((item,i)=>eligible[i]
   ?stmt("UPDATE push_outbox SET status='sending',locked_until=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='pending' AND attempts=?",lockUntil,at,item.id,item.attempts)

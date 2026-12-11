@@ -33,6 +33,23 @@ export async function testPush({call,assert:base,ac,db,route}){
   relayStatus=201;db.prepare("UPDATE push_outbox SET next_attempt_at='2020-01-01T00:00:00.000Z' WHERE status='pending'").run();await call('push/current','POST',{endpoint:subscription.endpoint},cookie);await settle();assert.equal(db.prepare("SELECT COUNT(*) AS n FROM push_outbox WHERE status='pending'").get().n,0);
   await call('push/subscriptions','DELETE',{endpoint:subscription.endpoint},cookie);await settle();const paused=received.length;await call('announcements','POST',{title:'Aviso após pausa piloto',content:'Não deve enviar',priority:'Importante'},ac);await settle();assert.equal(received.length,paused);
   await call('push/subscriptions','POST',{subscription},cookie);await settle();
+  // A published invitation must reach its recipient before they answer.
+  const ministries=(await call('boot','GET',undefined,ac)).ministries,ministry=ministries[0];await settle();
+  const linked=await call('church-community/volunteers','POST',{profile_id:person.user.id,ministry_id:ministry.id},ac);await settle();
+  const scaleBody={ministry_id:ministry.id,title:'Convite antes da resposta piloto',start_at:new Date(Date.now()+7*86400000).toISOString(),status:'Rascunho',schedule_team:[{member_id:linked.member_id}]};
+  const scale=await call('schedules','POST',scaleBody,ac);await settle();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM notifications WHERE profile_id=? AND schedule_id=?').get(person.user.id,scale.id).n,0);
+  await call('schedules/'+scale.id,'PATCH',{status:'Publicada'},ac);await settle();
+  const invitation=db.prepare("SELECT id FROM notifications WHERE profile_id=? AND schedule_id=? AND title='Escala atualizada'").get(person.user.id,scale.id);
+  assert.ok(invitation);assert.equal(db.prepare('SELECT status FROM schedule_assignments WHERE schedule_id=? AND member_id=? AND deleted_at IS NULL').get(scale.id,linked.member_id).status,'Aguardando confirmação');
+  assert.equal(db.prepare('SELECT status FROM push_outbox WHERE notification_id=? AND profile_id=?').get(invitation.id,person.user.id).status,'sent');
+  assert.ok(received.some(d=>d.payload.tag===invitation.id&&d.payload.kind==='schedule'));
+  const assigned=db.prepare('SELECT id FROM schedule_assignments WHERE schedule_id=? AND member_id=? AND deleted_at IS NULL').get(scale.id,linked.member_id);
+  await call('schedule_assignments/'+assigned.id,'PATCH',{status:'Confirmado'},cookie);await settle();
+  assert.equal(received.filter(d=>d.payload.tag===invitation.id).length,1);
+  const direct=await call('schedules','POST',{...scaleBody,title:'Convite na criação publicada piloto',status:'Publicada',start_at:new Date(Date.now()+8*86400000).toISOString()},ac);await settle();
+  const directInvite=db.prepare("SELECT id FROM notifications WHERE profile_id=? AND schedule_id=? AND title='Nova escala publicada'").get(person.user.id,direct.id);
+  assert.ok(directInvite);assert.equal(db.prepare('SELECT status FROM push_outbox WHERE notification_id=? AND profile_id=?').get(directInvite.id,person.user.id).status,'sent');assert.equal(db.prepare('SELECT status FROM schedule_assignments WHERE schedule_id=? AND member_id=? AND deleted_at IS NULL').get(direct.id,linked.member_id).status,'Aguardando confirmação');
   const upcoming=await call('events','POST',{title:'Culto lembrete push piloto',type:'Culto',start_at:new Date(Date.now()+12*3600000).toISOString(),location:'Templo piloto'},ac);await settle();
   const cronRaw='{}',cronTime=String(Date.now()),cronNonce=randomUUID(),cronSignature=createHmac('sha256',env.PUSH_RELAY_SECRET).update(cronTime+'.'+cronNonce+'.'+cronRaw).digest('hex');
   const cronRequest=()=>new Request('https://church.test/api/push/dispatch',{method:'POST',headers:{'Content-Type':'application/json','x-push-timestamp':cronTime,'x-push-nonce':cronNonce,'x-push-signature':cronSignature},body:cronRaw});
