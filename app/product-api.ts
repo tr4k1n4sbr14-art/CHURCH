@@ -25,7 +25,10 @@ export async function productApi(ctx:any):Promise<Response|null>{
   await db().batch(ops);return json({ok:true,id:rid});
  }
  if(kind==='attention'&&request.method==='GET'){
-  const requirements=[];for(const r of await rows('service_requirements')){const s=await ownRow(p,'schedules',r.schedule_id);if(await readable(s))requirements.push(r);}
+  // Deleted schedules keep their requirements for history, not dashboard actions.
+  const [savedRequirements,activeSchedules]:Row[][]=await Promise.all([rows('service_requirements'),rows('schedules')]);
+  const schedulesById=new Map(activeSchedules.map(s=>[s.id,s])),requirements=[];
+  for(const r of savedRequirements){const s=schedulesById.get(r.schedule_id);if(s&&await readable(s))requirements.push(r);}
   return json({requirements,linkRequests:p.role==='Administrador'?(await rows('church_link_requests')).filter((r:Row)=>r.status==='Pendente').length:0});
  }
  if(kind==='links'){

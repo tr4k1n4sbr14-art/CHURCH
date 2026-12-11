@@ -80,5 +80,12 @@ export async function testProduct({call,assert:base,ac,db}){
  assert.equal((await call('boot','GET',undefined,mediaLogin.cookie)).notifications.length,mediaBefore);
  const invited=await call('boot','GET',undefined,replacementLogin.cookie);assert.ok(invited.notifications.some(n=>n.title==='Convite para substituição'&&n.schedule_id===s.id));
  await call('schedule_assignments/'+replacement.id,'PATCH',{status:'Confirmado'},replacementLogin.cookie);assert.equal((await call('boot','GET',undefined,ac)).schedule_assignments.find(a=>a.id===replacement.id).status,'Confirmado');
+ const removed=await call('schedules','POST',{ministry_id:louvor.id,title:'Escala excluída com vagas piloto',start_at:'2033-01-10T19:00:00Z',status:'Rascunho'},ac);
+ await call('product/requirements/'+removed.id,'POST',{role_id:role.id,quantity:2},ac);
+ await call('schedules/'+removed.id,'DELETE',{},ac);
+ const afterDelete=await call('product/attention','GET',undefined,ac);
+ assert.ok(!afterDelete.requirements.some(r=>r.schedule_id===removed.id));assert.ok(afterDelete.requirements.some(r=>r.schedule_id===s.id));
+ assert.equal(db.prepare('SELECT count(*) AS n FROM service_requirements WHERE schedule_id=?').get(removed.id).n,1);
+ assert.ok(!(await call('product/attention','GET',undefined,mediaLogin.cookie)).requirements.some(r=>r.schedule_id===s.id));
  return extra;
 }
