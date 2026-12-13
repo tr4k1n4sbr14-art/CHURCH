@@ -35,3 +35,5 @@ export default function RootLayout({
 }
 
 import "./interaction.css";
+
+import "./redesign.css";

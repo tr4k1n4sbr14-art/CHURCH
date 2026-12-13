@@ -9,6 +9,9 @@ class ModuleBoundary extends Component<{children:ReactNode},{failed:boolean}>{
 }
 // The app shell, navigation and forms remain mounted while a module downloads.
 export function deferredModule(load:()=>Promise<{default:ComponentType<any>}>){
- const Panel=lazy(load);
- return function DeferredPanel(props:Record<string,any>){return <ModuleBoundary><Suspense fallback={<ModulePlaceholder/>}><Panel {...props}/></Suspense></ModuleBoundary>;};
+ let pending:ReturnType<typeof load>|undefined;
+ const start=()=>pending??=load();
+ const Panel=lazy(start);
+ function DeferredPanel(props:Record<string,any>){return <ModuleBoundary><Suspense fallback={<ModulePlaceholder/>}><Panel {...props}/></Suspense></ModuleBoundary>;}
+ return Object.assign(DeferredPanel,{preload:()=>{void start().catch(()=>{pending=undefined;});}});
 }

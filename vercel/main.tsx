@@ -16,3 +16,5 @@ createRoot(document.getElementById('root')!).render(<React.StrictMode><ChurchApp
 import '../app/product.css';
 
 import "../app/interaction.css";
+
+import "../app/redesign.css";
