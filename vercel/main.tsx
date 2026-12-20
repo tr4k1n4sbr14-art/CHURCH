@@ -21,3 +21,5 @@ import "../app/interaction.css";
 import "../app/redesign.css";
 
 import "../app/appearance.css";
+
+import "../app/motion.css";

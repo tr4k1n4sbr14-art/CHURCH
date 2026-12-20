@@ -1,0 +1,25 @@
+/* Motion describes an action; it never delays navigation or saving. */
+.theme-toggle{--knob-x:0px}.theme-toggle[aria-pressed=true]{--knob-x:12px}
+.theme-toggle .theme-toggle-knob{transform:translateX(var(--knob-x));transition:transform 280ms cubic-bezier(.22,1,.36,1);will-change:auto}
+.theme-toggle-sun,.theme-toggle-moon{position:absolute;inset:0;display:grid;place-items:center;transition:transform 240ms cubic-bezier(.22,1,.36,1),opacity 160ms ease}
+.theme-toggle-sun{opacity:1;transform:rotate(0deg) scale(1)}.theme-toggle-moon{opacity:0;transform:rotate(-80deg) scale(.4)}
+.theme-toggle[aria-pressed=true] .theme-toggle-sun{opacity:0;transform:rotate(80deg) scale(.4)}.theme-toggle[aria-pressed=true] .theme-toggle-moon{opacity:1;transform:rotate(0deg) scale(1)}
+.theme-toggle:active .theme-toggle-knob{transform:translateX(var(--knob-x)) scale(.88)}
+.worship-today{display:flex;align-items:flex-start;gap:20px;border:1px solid var(--line);border-left:4px solid var(--brand-orange);border-radius:20px;background:var(--surface);padding:24px;margin:0 0 26px;box-shadow:var(--shadow-card)}
+.worship-today-icon{display:grid;place-items:center;flex-shrink:0;width:54px;height:54px;border-radius:16px;background:var(--theme-soft,#edf8fc);color:var(--theme-link,#087c9f)}
+.worship-today-content{flex:1;min-width:0}.app-layout .worship-today h2{font-size:22px;line-height:1.4}.worship-today-content>p{font-size:14px;color:var(--muted);line-height:1.7;margin:6px 0 14px}
+.worship-today ul{list-style:none;padding:0;margin:0;display:grid;gap:16px}.worship-today li{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;min-width:0}.worship-today strong{font-size:16px;line-height:1.6;color:var(--ink);overflow-wrap:anywhere}
+.worship-today time{display:inline-flex;align-items:center;gap:7px;color:var(--theme-link,#087c9f);font-weight:650;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.worship-today-location{flex-basis:100%;display:flex;align-items:flex-start;gap:7px;font-size:14px;line-height:1.7;color:var(--muted);overflow-wrap:anywhere}.worship-today-location svg{flex-shrink:0;margin-top:4px}.worship-today>.btn{align-self:center}
+.app-layout :where(.nav-disclosure>button,.ministry-sidebar-sections>button){transition:transform 140ms ease,background-color 140ms ease,color 140ms ease}
+.app-layout :where(.btn,.icon-btn,.text-btn,.theme-toggle):focus-visible{outline:3px solid var(--focus-ring);outline-offset:3px}
+.app-layout :where(.form-body,.detail-panel,.quick-navigation-results){overscroll-behavior:contain}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.app-layout :where(.nav-disclosure>button,.ministry-sidebar-sections>button):hover{transform:translateX(2px)}}
+@media(prefers-reduced-motion:no-preference){
+ .app-layout .worship-today{animation:familia-panel 180ms var(--ease-ui)}
+ .app-layout .overlay{animation:familia-backdrop 140ms ease-out}
+ .app-layout .quick-navigation-modal{transform-origin:top center}
+ @keyframes familia-backdrop{from{opacity:0}to{opacity:1}}
+}
+@media(max-width:600px){.worship-today{padding:20px;gap:14px;flex-wrap:wrap}.worship-today-icon{width:44px;height:44px;border-radius:13px}.worship-today-content{flex-basis:calc(100% - 60px)}.app-layout .worship-today h2{font-size:20px}.worship-today>.btn{width:100%}.worship-today li{gap:6px 12px}.worship-today strong{font-size:15px}}
+@media(prefers-reduced-motion:reduce){.theme-toggle-knob,.theme-toggle-sun,.theme-toggle-moon,.app-layout *, .app-layout *::before,.app-layout *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}

@@ -40,3 +40,5 @@ import "./interaction.css";
 import "./redesign.css";
 
 import "./appearance.css";
+
+import "./motion.css";

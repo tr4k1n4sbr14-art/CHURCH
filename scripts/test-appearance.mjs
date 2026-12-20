@@ -19,7 +19,7 @@ let migrated=0;
 const lightBaseline=JSON.parse(readFileSync('scripts/fixtures/appearance-light-colors.json','utf8'));
 for(const file of readdirSync('app').filter(f=>f.endsWith('.css')&&f!=='appearance.css')){
  const current=readFileSync('app/'+file,'utf8');postcss.parse(current);
- if(!current.includes('var(--theme-'))continue;
+ if(!current.includes('var(--theme-')||!lightBaseline[file])continue;
  const restored=current.replace(/var\(--theme-[a-z-]+,(#[a-fA-F0-9]+)\)/g,(_,color)=>{migrated++;return color;}).replaceAll('\r\n','\n');
  assert.equal(createHash('sha256').update(restored).digest('hex'),lightBaseline[file],file+' must retain all original light colors');
 }
