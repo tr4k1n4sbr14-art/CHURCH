@@ -1,7 +1,7 @@
 /* Motion describes an action; it never delays navigation or saving. */
 .theme-toggle{--knob-x:0px}.theme-toggle[aria-pressed=true]{--knob-x:12px}
-.theme-toggle .theme-toggle-knob{transform:translateX(var(--knob-x));transition:transform 280ms cubic-bezier(.22,1,.36,1);will-change:auto}
-.theme-toggle-sun,.theme-toggle-moon{position:absolute;inset:0;display:grid;place-items:center;transition:transform 240ms cubic-bezier(.22,1,.36,1),opacity 160ms ease}
+.theme-toggle .theme-toggle-knob{transform:translateX(var(--knob-x));transition:transform 650ms cubic-bezier(.45,0,.2,1);will-change:auto}
+.theme-toggle-sun,.theme-toggle-moon{position:absolute;inset:0;display:grid;place-items:center;transition:transform 650ms cubic-bezier(.45,0,.2,1),opacity 450ms ease-in-out}
 .theme-toggle-sun{opacity:1;transform:rotate(0deg) scale(1)}.theme-toggle-moon{opacity:0;transform:rotate(-80deg) scale(.4)}
 .theme-toggle[aria-pressed=true] .theme-toggle-sun{opacity:0;transform:rotate(80deg) scale(.4)}.theme-toggle[aria-pressed=true] .theme-toggle-moon{opacity:1;transform:rotate(0deg) scale(1)}
 .theme-toggle:active .theme-toggle-knob{transform:translateX(var(--knob-x)) scale(.88)}

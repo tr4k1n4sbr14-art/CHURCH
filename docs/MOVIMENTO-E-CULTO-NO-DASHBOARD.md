@@ -1,6 +1,6 @@
 # Movimento e culto no dashboard
 
-O botão de aparência mantém os dois símbolos montados e alterna sua opacidade, rotação e escala enquanto o indicador desliza. A transição dura até 280 ms e pode ser interrompida por outro clique. Foi removida a configuração do provedor que desativava as transições durante a mudança de tema. A preferência persistente e a inicialização de tema continuam no next-themes já existente.
+O botão de aparência mantém os dois símbolos montados e alterna sua opacidade, rotação e escala enquanto o indicador desliza. A pedido do usuário, o deslizamento e a rotação duram 650 ms e a mudança de opacidade dura 450 ms, com aceleração gradual para que o movimento seja perceptível. A transição pode ser interrompida por outro clique. Foi removida a configuração do provedor que desativava as transições durante a mudança de tema. A preferência persistente e a inicialização de tema continuam no next-themes já existente.
 
 Menu, sobreposições, foco e ações receberam feedback discreto, sem nova dependência. Movimentos usam transform/opacity, preservam navegação imediata e são desativados por `prefers-reduced-motion`. Logo e cores da igreja permanecem intactas.
 
