@@ -25,6 +25,10 @@ Espaçamento consistente, superfícies brancas, controles confortáveis e cabeç
 
 ## Interação
 
+Modo claro/escuro disponível no cabeçalho e na entrada. A escolha é lembrada neste navegador; a primeira abertura acompanha a preferência do aparelho. O tema altera superfícies e texto, preservando os arquivos da logo, foto e cores da marca. Tokens semânticos têm fallback para as cores claras originais.
+
+No cadastro de escalas, apresentar primeiro título, ministério, evento e início, seguidos da equipe. Campos complementares ficam em “Horários, local e orientações”. Na edição, abrir essa seção quando já houver informações adicionais. Manter salvar rascunho e publicar como ações explícitas.
+
 Modais de edição e confirmação ficam à frente dos detalhes. Conter o foco no diálogo ativo, restaurar o foco ao fechar e permitir Escape. Não remover confirmação de exclusão, validações nem permissões para simplificar uma tarefa.
 
 Movimento curto em resposta à interação, com transform/opacity, sem efeitos contínuos ou WebGL. Respeitar `prefers-reduced-motion`. A interface deve responder durante o carregamento; módulos secundários são separados e podem ser antecipados ao receber foco ou hover, sem buscar dados privados de outro usuário.

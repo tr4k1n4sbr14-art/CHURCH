@@ -10,14 +10,14 @@
 .app-layout .panel-title h2{line-height:1.35}
 .app-layout .panel-title p{line-height:1.6}
 .app-layout :where(.action-card,.pipeline-card,.ministry-card){transition:border-color var(--motion-fast),background-color var(--motion-fast),transform var(--motion-fast) var(--ease-ui)}
-.app-layout .action-card{border-radius:14px;background:#f8fcfd;border:1px solid #dce9ef}
-.app-layout .action-card>strong{color:#087c9f}
+.app-layout .action-card{border-radius:14px;background:var(--theme-surface,#f8fcfd);border:1px solid var(--theme-line,#dce9ef)}
+.app-layout .action-card>strong{color:var(--theme-link,#087c9f)}
 .app-layout .filters{gap:12px;flex-wrap:wrap;align-items:center}
 .app-layout .clear-filters{display:inline-flex;align-items:center;gap:6px;min-height:44px;white-space:nowrap}
 .app-layout .filter-count{font-variant-numeric:tabular-nums}
-.app-layout .segmented{gap:4px;padding:4px;background:#eef4f7;border-radius:12px;overflow-x:auto}
+.app-layout .segmented{gap:4px;padding:4px;background:var(--theme-soft,#eef4f7);border-radius:12px;overflow-x:auto}
 .app-layout .segmented>button{min-height:42px;border-radius:8px;white-space:nowrap;font-size:14px}
-.app-layout .segmented>button.selected{background:#fff;color:#087c9f;box-shadow:0 1px 4px #183f5212}
+.app-layout .segmented>button.selected{background:var(--theme-surface,#fff);color:var(--theme-link,#087c9f);box-shadow:0 1px 4px #183f5212}
 .app-layout :where(.table-scroll,.pipeline-board){overscroll-behavior-x:contain}
 .app-layout :where(.table-scroll,.pipeline-board,.form-body,.detail-panel){scrollbar-width:thin;scrollbar-color:#a9c7d3 transparent}
 .app-layout .pipeline-card{border-radius:14px}
@@ -25,10 +25,10 @@
 .app-layout .pipeline-stage{font-weight:600}
 .app-layout .confirmation-track>i{transition:width var(--motion-panel) var(--ease-ui)}
 .app-layout .mobile-quick-nav{padding-bottom:env(safe-area-inset-bottom,0px)}
-.module-placeholder{padding:28px;border:1px solid #dce8ee;border-radius:16px;background:#fff;min-height:260px}
-.module-placeholder p{color:#64818f;line-height:1.7;margin:14px 0 24px}
+.module-placeholder{padding:28px;border:1px solid var(--theme-line,#dce8ee);border-radius:16px;background:var(--theme-surface,#fff);min-height:260px}
+.module-placeholder p{color:var(--theme-muted,#64818f);line-height:1.7;margin:14px 0 24px}
 .module-placeholder h2{font-size:1.25rem;line-height:1.4}
-.skeleton{background:linear-gradient(100deg,#edf3f6 25%,#f7fafb 45%,#edf3f6 65%);background-size:240% 100%;border-radius:12px;min-height:120px;animation:familia-skeleton 1.5s linear infinite}
+.skeleton{background:linear-gradient(100deg,var(--theme-soft,#edf3f6) 25%,var(--theme-surface,#f7fafb) 45%,var(--theme-soft,#edf3f6) 65%);background-size:240% 100%;border-radius:12px;min-height:120px;animation:familia-skeleton 1.5s linear infinite}
 .skeleton-title{width:min(70%,300px);min-height:25px;margin-top:20px}
 .skeleton-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 @keyframes familia-skeleton{to{background-position:-240% 0}}
@@ -40,7 +40,7 @@
  .app-layout .toast{animation:familia-panel var(--motion-panel) var(--ease-ui)}
 }
 @media(hover:hover) and (pointer:fine){
- .app-layout :where(.action-card,.pipeline-card,.ministry-card):hover{transform:translateY(-2px);border-color:#8ec8da}
+ .app-layout :where(.action-card,.pipeline-card,.ministry-card):hover{transform:translateY(-2px);border-color:var(--theme-line,#8ec8da)}
 }
 @media(max-width:600px){
  .app-layout :where(.btn,.icon-btn,.circle-button){min-height:44px}
